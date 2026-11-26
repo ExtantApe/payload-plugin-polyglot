@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-11-26)
 
 - **Who can mark a translation reviewed (2026-11-16).** New `canReview({ req, doc, locale })` option. The Reviewed by a human field now has field-level update access: each language a save adds or removes must pass `canReview` with exactly `true`, or the whole change to that field is dropped. A throw, a rejection, another answer or no user is a no. **Behavior change:** the default is users of the admin collection only; before, anyone who could edit the document could mark a language reviewed. Sites with translators pass `canReview` (README has an example).
 - **Report a problem with a translation.** `reports: true` (default off, exact `true` only) adds `POST /polyglot/reports` and the `polyglot-reports` collection. Signed-in accounts only; the message is capped at 500 characters; 10 reports an hour per account. Admins and `canReview` reviewers (for their languages) read; nobody writes through the API.

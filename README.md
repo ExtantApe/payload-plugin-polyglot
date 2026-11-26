@@ -3,9 +3,9 @@
 Keeps all your [Payload](https://payloadcms.com) 3 content translated into every language you
 have, a little at a time.
 
-> **Beta (0.x).** Used on a live site. Feedback and issues welcome.
+> **Beta (0.x).** 0.4.0 is the latest release. Releases go to npm as `@extantape/payload-plugin-polyglot`. Used on a live site. Feedback and issues welcome.
 >
-> **Language picker, requests and notice (unreleased).** Tested with Vitest: real Payload with in-memory MongoDB for votes, access and the settings, and jsdom for the picker's keyboard and ARIA behavior. It has not been seen in a real browser, on a phone, or with a screen reader yet.
+> **Language picker, requests and notice.** Tested with Vitest: real Payload with in-memory MongoDB for votes, access and the settings, and jsdom for the picker's keyboard and ARIA behavior. An early version of the picker was checked in Chromium at desktop width and a 375 px phone width, by keyboard only. The changes made after that pass have run only in jsdom. It has not been tried on a real phone or with a screen reader yet.
 
 - **Finds your content.** List the fields to translate per collection; they become per-language
   (Payload localization). Slugs, paths, relationships and images stay shared.
@@ -159,7 +159,7 @@ the functions say. What they return is never handed to Payload as access.
 With neither option set, only users of your admin collection (`admin.user` in your Payload config,
 usually `users`) are let in. Accounts from any other auth collection, such as site members, are refused.
 
-**Changed 2026-11-11 (unreleased):** the default used to let any signed-in account in, members of
+**Changed in 0.3.0 (2026-11-11):** the default used to let any signed-in account in, members of
 other auth collections included, so a member could start paid translations, change settings, and
 read or clear the translation memory. Any truthy answer from `canManage` or `canConfigure` also
 counted as yes. Sites relying on the old default must pass the option, for example
