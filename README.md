@@ -40,7 +40,15 @@ have, a little at a time.
 
 **On its own.** Polyglot needs Payload localization turned on (it refuses to start without it) and a translation engine: Microsoft Translator or Claude, both built in, or your own. It doesn't use any other plugin.
 
-**Works with:** nothing designed yet. It translates the fields you list in any collection, including collections other plugins add, as long as it comes last in `plugins`.
+**Needs.** Payload `^3.80.0`, `@payloadcms/next` `^3.80.0`, `@payloadcms/ui` `^3.80.0` and React `>=19` as peer dependencies, with the Anthropic SDK `>=1.0.0` and Next.js `>=15` optional. No other EXTANT APE plugin is required.
+
+**Works with:**
+
+- **Color Theory** (`@extantape/payload-plugin-color-theory`): the language picker's `--pg-*` variables and the translation notice fall back to the `--palette-*` tokens Color Theory writes, so they follow the site's theme in light and dark. They only share token names, and neither imports the other.
+
+It translates the fields you list in any collection, including collections other plugins add, as long as it comes last in `plugins`.
+
+**Color Theory.** Yes, through the `--palette-*` fallbacks above. The amber machine-translated tag and the notice's state colors are fixed and have no hook yet. The admin dashboard uses Payload's `--theme-*` colors, so it follows Color Theory's admin colors when its `applyToAdmin` option is on.
 
 **Family.** Polyglot is in the Locale family, with Places, which is named but not built yet. Locale is marked to be split, so its members and name will change, and all the families are a working draft.
 
