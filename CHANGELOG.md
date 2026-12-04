@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **`memoryAccess` refuses `%`, `_` and backslash in `like`, `not_like` and `contains` patterns.** SQL adapters can read them as wildcards, so `like: '%'` could match every row in a scope. A rule that uses one now gets a 403, like any other refused operand; use `equals` or `in` for exact values.
+
+Tested: new tests in `test/memory-scope.test.ts` for the three operators with each character, alone and nested, plus plain patterns and `equals` / `in` still accepted. MongoDB only.
+
+Not tested: Postgres and SQLite (not run, so the wildcard behavior there is unconfirmed; the refusal doesn't depend on it).
+
 ## 0.5.1 (2026-12-04)
 
 - **Security release: no. Host action: none.** Updates the `dompurify` dependency from 3.4.17 to 3.5.1.
