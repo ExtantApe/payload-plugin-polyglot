@@ -1,13 +1,13 @@
-import type { Access, CollectionAfterChangeHook, CollectionBeforeChangeHook, CollectionConfig, Field, Plugin } from 'payload'
+import type { Access, Where, CollectionAfterChangeHook, CollectionBeforeChangeHook, CollectionConfig, Field, Plugin } from 'payload'
 
 import { FILLER, SKIP_KEYS } from './text.js'
 import { coverageEndpoint, syncEndpoint } from './endpoints.js'
 import { loadSettings, settingsGlobal } from './settings.js'
-import { included, polyglotOf, translateDocument } from './translate.js'
+import { ensureMemoryIndexes, included, polyglotOf, translateDocument } from './translate.js'
 import { forgetReportsHook, keepReviewsHonest, reportEndpoint, reportsCollection, reviewedAccess } from './review.js'
 import { requestEndpoints, requestsCollection, forgetVotesHook } from './requests.js'
-import { mayManage, translationEnabled } from './access.js'
-import type { PolyglotOptions, ResolvedPolyglot } from './types.js'
+import { mayManage, translationEnabled, usableWhere } from './access.js'
+import type { MemoryAccess, PolyglotOptions, ResolvedPolyglot } from './types.js'
 
 /** Marks the listed fields localized (paths ignore tabs/rows; `a.b` reaches into array/group `a`). */
 export function localizeFields(fields: Field[], targets: Set<string>, prefix = ''): Field[] {
@@ -53,13 +53,31 @@ const stateCollection = (slug: string): CollectionConfig => ({
   timestamps: false,
 })
 
-const memoryCollection = (slug: string): CollectionConfig => ({
+/** A host's memory rule: signed in, and `true` or a Where with a usable condition. Anything else, an error included, is no. */
+const memoryRule =
+  (rule: MemoryAccess | undefined): Access =>
+  async ({ req }) => {
+    if (!rule) return managers({ req } as never)
+    if (!req.user) return false
+    try {
+      const answer = await rule({ req })
+      if (answer === true) return true
+      return usableWhere(answer) ? (answer as Where) : false
+    } catch {
+      return false
+    }
+  }
+
+const memoryCollection = (slug: string, access?: PolyglotOptions['memoryAccess']): CollectionConfig => ({
   slug,
   labels: { singular: 'Translation', plural: 'Translation memory' },
   admin: { useAsTitle: 'source', defaultColumns: ['locale', 'source', 'text', 'createdAt'], description: 'Every machine-translated sentence, reused so nothing is translated twice.' },
-  access: { read: managers, create: () => false, update: () => false, delete: managers },
+  access: { read: memoryRule(access?.read), create: () => false, update: () => false, delete: memoryRule(access?.delete) },
+  // One row per sentence per layer: the same key may exist once in the base (no scope) and once per scope.
+  indexes: [{ fields: ['key', 'scope'], unique: true }],
   fields: [
-    { name: 'key', type: 'text', required: true, unique: true, admin: { hidden: true } },
+    { name: 'key', type: 'text', required: true, admin: { hidden: true } },
+    { name: 'scope', type: 'text', index: true, admin: { description: 'Empty: the shared base, used by every scope.' } },
     { name: 'locale', type: 'text', required: true, index: true },
     { name: 'source', type: 'textarea', required: true },
     { name: 'text', type: 'textarea', required: true },
@@ -91,6 +109,13 @@ export const polyglotPlugin =
   (config) => {
     const loc = config.localization
     if (!loc) throw new Error('payload-plugin-polyglot: enable Payload `localization` first.')
+    const access: unknown = options.memoryAccess
+    if (access !== undefined && (access === null || typeof access !== 'object' || Array.isArray(access))) throw new Error('payload-plugin-polyglot: `memoryAccess` must be an object with `read` and `delete` functions.')
+    for (const name of ['read', 'delete'] as const) {
+      const rule = (access as Record<string, unknown> | undefined)?.[name]
+      if (rule !== undefined && typeof rule !== 'function')
+        throw new Error(`payload-plugin-polyglot: \`memoryAccess.${name}\` must be a function that returns true or a Where (got ${typeof rule}: ${String(rule)}). Leave it out to use \`canManage\`.`)
+    }
     const codes = loc.locales.map((l) => (typeof l === 'string' ? l : l.code))
     const resolved: ResolvedPolyglot = {
       collections: options.collections,
@@ -104,6 +129,8 @@ export const polyglotPlugin =
       skipKeys: [...SKIP_KEYS, ...(options.skipKeys ?? [])],
       identityFields: options.identityFields ?? ['slug', 'generateSlug', 'path'],
       memorySlug: options.memorySlug ?? 'polyglot-memory',
+      memoryScope: options.memoryScope,
+      memoryAccess: options.memoryAccess,
       stateSlug: options.stateSlug ?? 'polyglot-state',
       statusField: options.statusField ?? 'translations',
       writeContext: options.writeContext,
@@ -168,6 +195,10 @@ export const polyglotPlugin =
     return {
       ...config,
       custom: { ...config.custom, polyglot: resolved },
+      onInit: async (payload) => {
+        await config.onInit?.(payload)
+        await ensureMemoryIndexes(payload)
+      },
       endpoints: [...(config.endpoints ?? []), coverageEndpoint, syncEndpoint, ...(resolved.requests ? requestEndpoints : []), ...(resolved.reports ? [reportEndpoint] : [])],
       globals: resolved.settings && !(config.globals ?? []).some((g) => g.slug === resolved.settingsSlug) ? [...(config.globals ?? []), settingsGlobal(resolved, labels)] : config.globals,
       admin: resolved.adminView
@@ -202,7 +233,7 @@ export const polyglotPlugin =
             },
           }
         }),
-        ...((config.collections ?? []).some((c) => c.slug === resolved.memorySlug) ? [] : [memoryCollection(resolved.memorySlug)]),
+        ...((config.collections ?? []).some((c) => c.slug === resolved.memorySlug) ? [] : [memoryCollection(resolved.memorySlug, options.memoryAccess)]),
         ...(resolved.reports && !(config.collections ?? []).some((c) => c.slug === resolved.reportsSlug) ? [reportsCollection(resolved.reportsSlug)] : []),
         ...(resolved.requests && !(config.collections ?? []).some((c) => c.slug === resolved.requestsSlug) ? [requestsCollection(resolved.requestsSlug)] : []),
         ...((config.collections ?? []).some((c) => c.slug === resolved.stateSlug) ? [] : [stateCollection(resolved.stateSlug)]),

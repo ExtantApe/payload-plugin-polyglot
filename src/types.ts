@@ -1,4 +1,4 @@
-import type { Payload, PayloadRequest, RequestContext } from 'payload'
+import type { Payload, PayloadRequest, RequestContext, Where } from 'payload'
 
 /** One piece of text to translate, with a caller-chosen key. */
 export type Item = { key: string; text: string }
@@ -72,6 +72,20 @@ export type PolyglotOptions = {
   identityFields?: string[]
   /** Slug of the translation memory collection. Default `polyglot-memory`. */
   memorySlug?: string
+  /**
+   * Which memory layer a document uses. Return a scope id (whatever your host calls a site or team) or `null` for
+   * the shared base. Polyglot reads the document's scope and the base, and the scope's own entry wins; new
+   * translations save to the document's scope, and a base hit saves nothing. With no `memoryScope` there is one layer,
+   * as before. Spaces around a scope id are trimmed. If it throws, or answers an empty or whitespace-only string or anything that isn't a string, `null` or `undefined`, nothing is written to memory for that document (it never
+   * falls back to the base for writing) and the document's missing languages count as failed.
+   */
+  memoryScope?: (args: { collection: string; doc: Record<string, unknown> }) => string | null | Promise<string | null>
+  /**
+   * Who may read and delete memory rows, with Payload's access arguments. Return `true`, `false` or a `Where`
+   * (for example `{ scope: { in: ['a', 'b'] } }`). Signed-out requests are always refused, and any other answer or
+   * an error is no. Default for both: `canManage`, else admin users. Create and update are always off.
+   */
+  memoryAccess?: { read?: MemoryAccess; delete?: MemoryAccess }
   /** Slug of the per-language fingerprint collection. Default `polyglot-state`. */
   stateSlug?: string
   /** Name of the per-document status group (reviewed languages + fingerprints). Default `translations`. */
@@ -116,7 +130,9 @@ export type PolyglotOptions = {
   onStop?: (args: { payload: Payload; stop: EngineStop }) => void | Promise<void>
 }
 
-export type ResolvedPolyglot = Required<Omit<PolyglotOptions, 'enabled' | 'include' | 'writeContext' | 'describe' | 'translatorFor' | 'maxCharactersPerRun' | 'canManage' | 'canConfigure' | 'canReview' | 'onStop'>> &
-  Pick<PolyglotOptions, 'enabled' | 'include' | 'writeContext' | 'describe' | 'translatorFor' | 'maxCharactersPerRun' | 'canManage' | 'canConfigure' | 'canReview' | 'onStop'> & { defaultLocale: string; locales: string[] }
+export type MemoryAccess = (args: { req: PayloadRequest }) => boolean | Where | Promise<boolean | Where>
+
+export type ResolvedPolyglot = Required<Omit<PolyglotOptions, 'enabled' | 'include' | 'writeContext' | 'describe' | 'translatorFor' | 'maxCharactersPerRun' | 'canManage' | 'canConfigure' | 'canReview' | 'onStop' | 'memoryScope' | 'memoryAccess'>> &
+  Pick<PolyglotOptions, 'enabled' | 'include' | 'writeContext' | 'describe' | 'translatorFor' | 'maxCharactersPerRun' | 'canManage' | 'canConfigure' | 'canReview' | 'onStop' | 'memoryScope' | 'memoryAccess'> & { defaultLocale: string; locales: string[] }
 
 export type DocumentResult = { translated: string[]; upToDate: string[]; reviewedStale: string[]; failed: string[]; pending: string[] }

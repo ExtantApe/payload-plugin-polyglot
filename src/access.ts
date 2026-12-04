@@ -37,3 +37,59 @@ export const mayManage = (o: Pick<ResolvedPolyglot, 'canManage'>, req: PayloadRe
 
 /** May read and change Translation settings: `canConfigure`, else `canManage`, else admin users only; exactly `true`. */
 export const mayConfigure = (o: Pick<ResolvedPolyglot, 'canManage' | 'canConfigure'>, req: PayloadRequest) => decide(o.canConfigure ?? o.canManage, req)
+
+const isPlain = (v: unknown): v is Record<string, unknown> => {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
+  const proto = Object.getPrototypeOf(v)
+  return proto === Object.prototype || proto === null
+}
+
+/**
+ * The text fields of the memory collection a `memoryAccess` Where may name. Date and id fields are left out: Payload
+ * drops a clause whose date or id value it can't parse, and the rule then matches every row.
+ */
+const FIELDS = new Set(['scope', 'key', 'locale', 'source', 'text'])
+const SCALAR_OPS = new Set(['equals', 'not_equals'])
+const LIST_OPS = new Set(['in', 'not_in'])
+const PATTERN_OPS = new Set(['like', 'not_like', 'contains'])
+/** The longest `like` / `contains` pattern a rule may use. */
+export const MAX_PATTERN = 200
+
+/** One operator and its operand. Unknown operators (a typo, other case, geo and comparison operators) are refused: Payload drops what it doesn't know and matches every row. */
+const conditionOk = (op: string, v: unknown): boolean => {
+  if (SCALAR_OPS.has(op)) return typeof v === 'string'
+  if (LIST_OPS.has(op)) {
+    if (!Array.isArray(v) || v.length === 0) return false
+    for (let i = 0; i < v.length; i++) if (!(i in v) || typeof v[i] !== 'string') return false // a hole is a missing value
+    return true
+  }
+  if (PATTERN_OPS.has(op)) return typeof v === 'string' && v.trim() !== '' && v.length <= MAX_PATTERN // an empty pattern matches every row
+  if (op === 'exists') return typeof v === 'boolean'
+  return false
+}
+
+/**
+ * Is this a Where that really limits rows? Fail closed: only a plain object with at least one condition passes, where
+ * every `and` / `or` is a non-empty, dense list of such Wheres, every other key is one of `scope`, `key`, `locale`,
+ * `source` and `text`, and every condition uses a known operator (`equals`, `not_equals`, `in`, `not_in`, `like`,
+ * `not_like`, `contains`, `exists`) with a real operand: a string, a non-empty list of strings with no holes, a boolean
+ * for `exists`. A `like` or `contains` pattern is non-blank and at most 200 characters. `{}`, `{ and: [] }`, a Date, an
+ * unknown field or operator (Payload drops it and matches every row), a date or id field, an undefined or null operand
+ * (it runs as a match on the shared base), an empty list and an empty `like` or `contains` are all refused.
+ */
+export const usableWhere = (value: unknown, depth = 0): boolean => {
+  if (depth > 8 || !isPlain(value)) return false
+  const keys = Object.keys(value)
+  if (!keys.length) return false
+  return keys.every((k) => {
+    const v = value[k]
+    if (k === 'and' || k === 'or') {
+      if (!Array.isArray(v) || v.length === 0) return false
+      for (let i = 0; i < v.length; i++) if (!(i in v) || !usableWhere(v[i], depth + 1)) return false
+      return true
+    }
+    if (!FIELDS.has(k) || !isPlain(v)) return false
+    const ops = Object.keys(v)
+    return ops.length > 0 && ops.every((op) => conditionOk(op, v[op]))
+  })
+}
