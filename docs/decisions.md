@@ -1,5 +1,14 @@
 # Decisions
 
+## 2026-12-03: two-layer translation memory
+
+Decided 2026-12-03: two-layer memory; the site's own entry wins; new translations save to the document's own layer.
+
+- A shared base that every scope uses, and a layer for each scope on top. The host names the scope with `memoryScope`; Polyglot has no site or tenant concept.
+- Who manages which layer is the host's call, through `memoryAccess` (`true`, `false` or a `Where`).
+- A scope callback that throws never falls back to the base for writing, because that would put one site's text in the shared layer.
+- Without `memoryScope` nothing changes.
+
 ## 2026-11-16: only translators and admins mark a translation reviewed
 
 The owner's words: "Yes to the language stuff" (2026-11-16), accepting that only translators, for their assigned languages, and site admins can mark a translation reviewed, and that curators and everyone else can report a problem but not mark it reviewed.

@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-03: memory layers
+
+Suite: 149 tests before, 163 after, in 12 files (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).
+
+- **Covered.** No `memoryScope`: base rows with no scope, one translation shared by every document, single and batch, and memory read only by admin users. Layers: scope row beats base row, base hit writes no site row, a miss writes to the scope and the other scope translates again for its own layer, null and empty-string scopes write to the base. Index: same key under two scopes stored, a second base row and a second scope row refused. A throwing scope: nothing written to any layer, no translator call, failed language reported, base still read. Batch: a sentence two scopes need is sent once and written twice, a sentence the base has is not sent. `memoryAccess`: a `Where` limits reads and deletes, `'yes'`, `false`, `[]` and a throw are refused (403), signed-out is refused, create stays off. Upgrade: `dropLegacyMemoryIndex` drops a hand-made `key_1` (which refused a second layer before), reports false when none is left, and the pair stays unique.
+- **Skipped.** Payload creating the old index on its own: the old collection definition is gone, so the test makes `key_1` by hand. Postgres and SQLite: the helper and the `scope` query were only run on MongoDB. Payload's own access plumbing for a `Where` beyond what a find and a delete use.
+- **Found by the audit.** Nothing failed on the final code. The first run showed that Payload answers 403 to a refused read instead of an empty list, which the tests now expect.
+
 ## 2026-11-16: language picker, requests and the notice
 
 Suite: 56 tests before, 86 after, in 8 files (`npx vitest run`; real Payload with in-memory MongoDB for votes and access, jsdom for the picker).

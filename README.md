@@ -141,6 +141,8 @@ Show visitors what they are reading: `languageStatus(payload, collection, doc, l
 | `skipKeys` | urls, ids, slugs… | Keys whose strings are never text |
 | `identityFields` | `slug`, `generateSlug`, `path` | Never change when another language is saved |
 | `memorySlug` / `stateSlug` | `polyglot-memory` / `polyglot-state` | Collections it adds |
+| `memoryScope` | one shared layer | Which memory layer a document uses: see [Memory layers](#memory-layers) |
+| `memoryAccess` | `canManage` | Who may read and delete memory rows, `true`, `false` or a `Where`: see [Memory layers](#memory-layers) |
 | `statusField` | `translations` | Per-document "Reviewed by a human" languages |
 | `writeContext` | | Context for writes (e.g. `{ disableRevalidate: true }` in scripts) |
 | `onPublish` | `true` | Translate after publishing |
@@ -152,6 +154,59 @@ Show visitors what they are reading: `languageStatus(payload, collection, doc, l
 | `reportsSlug` | `polyglot-reports` | Collection the reports go in |
 | `settings` | `true` | Add the Translation settings global (`settingsSlug` `polyglot-settings`, `settingsGroup` `Settings`) |
 
+## Memory layers
+
+By default every translated sentence goes in one shared memory. Some hosts serve several sites from
+one install and want each site to keep its own wording on top of a shared base. Polyglot has no idea
+what a site is. Your code names the layer with `memoryScope`.
+
+```ts
+polyglotPlugin({
+  collections: { pages: ['title', 'body'] },
+  translator,
+  // A scope id, or null for the shared base. Empty strings count as null.
+  memoryScope: ({ doc }) => (typeof doc.site === 'string' ? doc.site : null),
+  memoryAccess: {
+    // Site managers see and clear their own layer; top admins see everything.
+    read: ({ req }) => (isTopAdmin(req.user) ? true : { scope: { in: sitesOf(req.user) } }),
+    delete: ({ req }) => (isTopAdmin(req.user) ? true : { scope: { in: sitesOf(req.user) } }),
+  },
+})
+```
+
+How it works:
+
+- **Reading.** A document with a scope reads its own layer and the base. When a sentence is in both,
+  the scope's own entry wins. A document with no scope reads the base only.
+- **Writing.** A new machine translation saves to the document's own layer. A sentence the base
+  already has is reused and nothing is written for the scope. Documents with no scope write to the base.
+- **Sweeps.** With a batch translator, a sentence that two scopes need is sent once, then one row is
+  saved for each scope that asked. Rows already in one scope's layer are never copied to another.
+- **If `memoryScope` throws,** nothing is written to any layer for that document and its missing
+  languages count as failed. It never falls back to the base for writing, which would put one site's
+  text in the shared layer. Reading falls back to the base, so sentences the base has still apply.
+- **No `memoryScope`:** one layer, exactly as before.
+
+`memoryAccess.read` and `memoryAccess.delete` take Payload's access arguments (`{ req }`) and return
+`true`, `false` or a `Where`. Signed-out requests are always refused, and any other answer or an error
+is no. When you leave one out, `canManage` decides it as before. Create and update stay off.
+
+### Upgrading an existing memory
+
+The memory collection gains a `scope` field and its unique index becomes `(key, scope)`. Rows you
+already have have no scope, so they become the base with no data change. Payload creates indexes but
+never drops them, so the old one-field unique index on `key` stays on a database that had memory
+before. It would refuse the same sentence in a second layer. Drop it once, after deploying:
+
+```ts
+import { dropLegacyMemoryIndex } from '@extantape/payload-plugin-polyglot'
+
+await dropLegacyMemoryIndex(payload) // true if it dropped the old index, false if none was there
+```
+
+or in the MongoDB shell: `db.getCollection('polyglot-memories').dropIndex('key_1')` (your `memorySlug`
+pluralized). Sites that use no `memoryScope` don't need to do anything. This is MongoDB only.
+
 ## Access
 
 `canManage` decides who sees the Translations view, its menu link and the stop banner, who calls the
@@ -162,7 +217,7 @@ Translation settings, and falls back to `canManage`.
 Only an answer of exactly `true` counts. Anything else is a no: `false`, `1`, `'yes'`, an object
 (one shaped like a query included), or an error thrown or rejected. An error doesn't escape as a 500;
 the endpoints answer 403 (401 if nobody is signed in). Nobody who isn't signed in is let in, whatever
-the functions say. What they return is never handed to Payload as access.
+the functions say. What they return is never handed to Payload as access. The one exception is `memoryAccess`, which can return a `Where` on purpose: see [Memory layers](#memory-layers).
 
 With neither option set, only users of your admin collection (`admin.user` in your Payload config,
 usually `users`) are let in. Accounts from any other auth collection, such as site members, are refused.

@@ -65,19 +65,47 @@ async function clearReviews(payload: Payload, o: ResolvedPolyglot, collection: s
   })
 }
 
-/** Translations known in memory for these texts in one language. */
-async function recall(payload: Payload, o: ResolvedPolyglot, locale: string, texts: string[]) {
+/** Which memory layer a document uses: a scope id, or null for the shared base. `ok: false` when the host's callback threw. */
+export type Layer = { scope: string | null; ok: boolean }
+
+/** An empty or non-string scope means the base. Never stored as an empty string. */
+export const normalizeScope = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
+
+/**
+ * The memory layer of one document. With no `memoryScope` it is always the base. If the callback throws, the layer is
+ * the base for reading only (`ok: false`): nothing may be written for this document, so one site's text never reaches
+ * the shared layer by accident.
+ */
+export async function layerOf(payload: Payload, o: ResolvedPolyglot, collection: string, doc: Record<string, unknown>): Promise<Layer> {
+  if (!o.memoryScope) return { scope: null, ok: true }
+  try {
+    return { scope: normalizeScope(await o.memoryScope({ collection, doc })), ok: true }
+  } catch (err) {
+    payload.logger.warn({ err, collection }, 'Polyglot: memoryScope failed; nothing is written to memory for this document')
+    return { scope: null, ok: false }
+  }
+}
+
+/**
+ * Translations known in memory for these texts in one language. A scope reads its own layer and the base, and its own
+ * entry wins; no scope reads the base only.
+ */
+async function recall(payload: Payload, o: ResolvedPolyglot, locale: string, texts: string[], scope: string | null = null) {
   const known = new Map<string, string>()
   if (!texts.length) return known
+  const keyIn = { key: { in: texts.map((t) => memoryKey(locale, t)) } }
   const { docs } = await payload.find({
     collection: o.memorySlug as CollectionSlug,
-    where: { key: { in: texts.map((t) => memoryKey(locale, t)) } },
+    where: scope ? { and: [keyIn, { or: [{ scope: { equals: scope } }, { scope: { equals: null } }] }] } : { and: [keyIn, { scope: { equals: null } }] },
     pagination: false,
     depth: 0,
     overrideAccess: true,
-    select: { key: true, text: true } as never,
+    select: { key: true, text: true, scope: true } as never,
   })
-  const byKey = new Map((docs as unknown as { key: string; text: string }[]).map((d) => [d.key, d.text]))
+  const rows = docs as unknown as { key: string; text: string; scope?: string | null }[]
+  const byKey = new Map<string, string>()
+  for (const r of rows) if (!r.scope) byKey.set(r.key, r.text)
+  for (const r of rows) if (r.scope) byKey.set(r.key, r.text) // the scope's own entry wins
   for (const t of texts) {
     const hit = byKey.get(memoryKey(locale, t))
     if (hit) known.set(t, hit)
@@ -85,11 +113,33 @@ async function recall(payload: Payload, o: ResolvedPolyglot, locale: string, tex
   return known
 }
 
-async function remember(payload: Payload, o: ResolvedPolyglot, locale: string, pairs: [string, string][]) {
+async function remember(payload: Payload, o: ResolvedPolyglot, locale: string, scope: string | null, pairs: [string, string][]) {
   for (const [source, text] of pairs)
     await payload
-      .create({ collection: o.memorySlug as CollectionSlug, data: { key: memoryKey(locale, source), locale, source, text } as never, overrideAccess: true })
-      .catch(() => undefined) // already remembered (unique key)
+      .create({
+        collection: o.memorySlug as CollectionSlug,
+        data: { key: memoryKey(locale, source), locale, source, text, ...(scope ? { scope } : {}) } as never,
+        overrideAccess: true,
+      })
+      .catch(() => undefined) // already remembered in this layer (unique key and scope)
+}
+
+type MongoIndex = { name: string; key: Record<string, number>; unique?: boolean }
+type MongoModel = { collection: { indexes(): Promise<MongoIndex[]>; dropIndex(name: string): Promise<unknown> } }
+
+/**
+ * Drop the old one-field unique index on `key` from a memory collection made before layers existed. Payload creates
+ * indexes but never drops them, and the old index would refuse the same sentence in a second layer. Safe to run
+ * again: returns false when there is nothing to drop. MongoDB only.
+ */
+export async function dropLegacyMemoryIndex(payload: Payload): Promise<boolean> {
+  const o = polyglotOf(payload)
+  const model = (payload.db as unknown as { collections?: Record<string, MongoModel> }).collections?.[o.memorySlug]
+  if (!model) throw new Error('payload-plugin-polyglot: dropLegacyMemoryIndex needs the MongoDB adapter.')
+  const old = (await model.collection.indexes().catch(() => [] as MongoIndex[])).find((i) => i.unique && Object.keys(i.key).length === 1 && i.key.key !== undefined)
+  if (!old) return false
+  await model.collection.dropIndex(old.name)
+  return true
 }
 
 const CHUNK = 80
@@ -152,15 +202,20 @@ export async function translateDocument(
   if (opts.dryRun) return { ...result, pending: todo }
   if (cleared.length) await clearReviews(payload, o, collection, id, src.doc, cleared)
   const unique = [...new Set(src.texts)]
+  const layer = await layerOf(payload, o, collection, src.doc)
   const context = { ...(o.writeContext?.({ inRequest: Boolean(opts.inRequest) }) ?? {}), polyglot: true }
   let sent = 0
   let recovered = !settings.stop
   try {
     for (const [n, locale] of todo.entries()) {
       try {
-        let known = await recall(payload, o, locale, unique)
+        let known = await recall(payload, o, locale, unique, layer.scope)
         const missing = unique.filter((t) => !known.has(t))
         if (missing.length && !opts.memoryOnly) {
+          if (!layer.ok) {
+            result.failed.push(locale) // no layer to save into, so nothing is translated
+            continue
+          }
           const chars = missing.reduce((s, t) => s + t.length, 0)
           if (opts.budget && !opts.budget.allows(chars)) {
             result.pending.push(...todo.slice(n))
@@ -176,9 +231,9 @@ export async function translateDocument(
               recovered = true
               await clearStop(payload, o)
             }
-            await remember(payload, o, locale, items.flatMap((it) => (out.get(it.key) ? [[it.text, out.get(it.key)!] as [string, string]] : [])))
+            await remember(payload, o, locale, layer.scope, items.flatMap((it) => (out.get(it.key) ? [[it.text, out.get(it.key)!] as [string, string]] : [])))
           }
-          known = await recall(payload, o, locale, unique)
+          known = await recall(payload, o, locale, unique, layer.scope)
         }
         if (unique.some((t) => !known.has(t))) {
           ;(opts.memoryOnly ? result.pending : result.failed).push(locale)
@@ -260,21 +315,32 @@ export async function syncAll(
   const batching = Boolean(opts.useBatch && o.translator.batch && !o.translatorFor && !opts.dryRun)
 
   if (batching) {
-    const missing = new Map<string, Set<string>>()
+    // locale -> layer -> the texts that layer's documents need
+    const missing = new Map<string, Map<string | null, Set<string>>>()
     for (const t of work) {
       const src = await loadSource(payload, o, t.collection, t.id)
       if (!src) continue
+      const layer = await layerOf(payload, o, t.collection, src.doc)
+      if (!layer.ok) continue // reported as failed or pending by translateDocument below
       for (const locale of locales) {
         if (src.state.get(locale)?.hash === src.hash || src.reviewed.has(locale)) continue
-        const set = missing.get(locale) ?? new Set<string>()
+        const layers = missing.get(locale) ?? new Map<string | null, Set<string>>()
+        const set = layers.get(layer.scope) ?? new Set<string>()
         for (const text of src.texts) set.add(text)
-        missing.set(locale, set)
+        layers.set(layer.scope, set)
+        missing.set(locale, layers)
       }
     }
     const requests: TranslateArgs[] = []
-    for (const [locale, set] of missing) {
-      const known = await recall(payload, o, locale, [...set])
-      for (const part of chunks([...set].filter((t) => !known.has(t)))) {
+    const askedBy: Map<string, (string | null)[]>[] = []
+    for (const [locale, layers] of missing) {
+      // Each text goes to the translator once, however many layers need it; one row is written per layer that asked.
+      const wanted = new Map<string, (string | null)[]>()
+      for (const [scope, set] of layers) {
+        const known = await recall(payload, o, locale, [...set], scope)
+        for (const text of set) if (!known.has(text)) wanted.set(text, [...(wanted.get(text) ?? []), scope])
+      }
+      for (const part of chunks([...wanted.keys()])) {
         const chars = part.reduce((s, t) => s + t.length, 0)
         if (!budget.allows(chars)) {
           report.stopped = 'budget'
@@ -282,6 +348,7 @@ export async function syncAll(
         }
         budget.spend(chars)
         requests.push(argsFor(o, settings, locale, part.map((text, i) => ({ key: String(i), text }))))
+        askedBy.push(new Map(part.map((text) => [text, wanted.get(text)!])))
       }
     }
     if (requests.length) {
@@ -295,8 +362,18 @@ export async function syncAll(
       }
       await recordUsage(payload, o, budget.used)
       if (settings.stop && results.some((m) => m.size)) await clearStop(payload, o)
-      for (const [i, r] of requests.entries())
-        await remember(payload, o, r.locale, r.items.flatMap((it) => (results[i]?.get(it.key) ? [[it.text, results[i]!.get(it.key)!] as [string, string]] : [])))
+      for (const [i, r] of requests.entries()) {
+        const asked = askedBy[i]!
+        const scopes = new Set([...asked.values()].flat())
+        for (const scope of scopes)
+          await remember(
+            payload,
+            o,
+            r.locale,
+            scope,
+            r.items.flatMap((it) => (results[i]?.get(it.key) && asked.get(it.text)!.includes(scope) ? [[it.text, results[i]!.get(it.key)!] as [string, string]] : [])),
+          )
+      }
     }
   }
   for (const t of work) {
