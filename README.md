@@ -164,7 +164,7 @@ what a site is. Your code names the layer with `memoryScope`.
 polyglotPlugin({
   collections: { pages: ['title', 'body'] },
   translator,
-  // A scope id, or null for the shared base. Empty strings count as null.
+  // A scope id, or null for the shared base. An empty string is a failure, not the base.
   memoryScope: ({ doc }) => (typeof doc.site === 'string' ? doc.site : null),
   memoryAccess: {
     // Site managers see and clear their own layer; top admins see everything.
@@ -182,8 +182,8 @@ How it works:
   already has is reused and nothing is written for the scope. Documents with no scope write to the base.
 - **Sweeps.** With a batch translator, a sentence that two scopes need is sent once, then one row is
   saved for each scope that asked. Rows already in one scope's layer are never copied to another.
-- **If `memoryScope` throws,** or answers anything but a string, `null` or `undefined` (a number, an
-  object, an array, a boolean), nothing is written to any layer for that document and its missing
+- **If `memoryScope` throws,** or answers anything but a scope id, `null` or `undefined` (an empty or
+  whitespace-only string, a number, an object, an array, a boolean), nothing is written to any layer for that document and its missing
   languages count as failed. It never falls back to the base for writing, which would put one site's
   text in the shared layer. Reading falls back to the base, so sentences the base has still apply.
 - **No `memoryScope`:** one layer, exactly as before.
@@ -191,7 +191,9 @@ How it works:
 `memoryAccess.read` and `memoryAccess.delete` are functions, like `canManage`. They take Payload's
 access arguments (`{ req }`) and return `true` or a `Where` with at least one condition, such as
 `{ scope: { in: ['a', 'b'] } }`. Any other answer is no: `false`, an empty Where (`{}`, `{ and: [] }`,
-`{ or: [] }`, or a nest of those, since an empty Where matches every row), a Date, a string, a throw.
+`{ or: [] }`, or a nest of those, since an empty Where matches every row), a Date, a string, a throw,
+and any operand that is `undefined` or `null` (`{ scope: { equals: user.site } }` with no site would
+otherwise run as a match on the shared base) or an empty list.
 A refused read or delete gets a 403. Signed-out requests are always refused. Leave one out and
 `canManage` decides it as before. Create and update stay off.
 

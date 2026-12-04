@@ -76,7 +76,7 @@ export type PolyglotOptions = {
    * Which memory layer a document uses. Return a scope id (whatever your host calls a site or team) or `null` for
    * the shared base. Polyglot reads the document's scope and the base, and the scope's own entry wins; new
    * translations save to the document's scope, and a base hit saves nothing. With no `memoryScope` there is one layer,
-   * as before. An empty string counts as `null`. If it throws, nothing is written to memory for that document (it never
+   * as before. Spaces around a scope id are trimmed. If it throws, or answers an empty or whitespace-only string or anything that isn't a string, `null` or `undefined`, nothing is written to memory for that document (it never
    * falls back to the base for writing) and the document's missing languages count as failed.
    */
   memoryScope?: (args: { collection: string; doc: Record<string, unknown> }) => string | null | Promise<string | null>

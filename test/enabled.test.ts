@@ -7,11 +7,13 @@ import { translationEnabled } from '../src/access.js'
 import { coverageEndpoint, syncEndpoint } from '../src/endpoints.js'
 import { polyglotPlugin, syncAll, type Item, type Translator } from '../src/index.js'
 
-// Next's `after()` runs the work here and now, so a translation that starts is seen by the fake translator.
-const pending: Promise<unknown>[] = []
-vi.mock('next/server.js', () => ({ after: (fn: () => Promise<unknown>) => void pending.push(fn()) }))
+// Next's `after()` runs the work once the response is done. The mock keeps it until `settle()`, which the tests call
+// after the write has committed. Running it inside the hook raced the commit: the translation sometimes read the page
+// before it existed and sent nothing.
+const pending: (() => Promise<unknown>)[] = []
+vi.mock('next/server.js', () => ({ after: (fn: () => Promise<unknown>) => void pending.push(fn) }))
 const settle = async () => {
-  await Promise.all(pending.splice(0))
+  await Promise.all(pending.splice(0).map((run) => run()))
 }
 
 /** A made-up install with a fake translator that only records what it's sent; no translation service is called. */

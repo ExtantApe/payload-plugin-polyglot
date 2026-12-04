@@ -44,11 +44,20 @@ const isPlain = (v: unknown): v is Record<string, unknown> => {
   return proto === Object.prototype || proto === null
 }
 
+/** An operand that Payload could read as "no value" (undefined, null) or that holds one, or an empty list, is refused: it can match the shared base. */
+const operandOk = (v: unknown, depth = 0): boolean => {
+  if (depth > 8 || v === undefined || v === null) return false
+  if (Array.isArray(v)) return v.length > 0 && v.every((x) => operandOk(x, depth + 1))
+  if (isPlain(v)) return Object.keys(v).length > 0 && Object.values(v).every((x) => operandOk(x, depth + 1))
+  return true
+}
+
 /**
  * Is this a Where that really limits rows? A plain object with at least one condition, where every `and` / `or` is a
- * non-empty list of such Wheres and every other key holds a non-empty operator object (`{ scope: { in: [...] } }`).
- * `{}`, `{ and: [] }`, `{ or: [] }`, a Date, and any nest of these end up empty and are refused: an empty Where matches
- * every row.
+ * non-empty list of such Wheres and every other key holds a non-empty operator object whose operands are all real
+ * values: `{ scope: { in: ['a'] } }`. `{}`, `{ and: [] }`, `{ or: [] }`, a Date, nests that end up empty, an operand
+ * that is undefined or null (`{ scope: { equals: undefined } }` runs as a match on rows with no scope, the shared
+ * base), `undefined` or null inside a list, and an empty list are all refused.
  */
 export const usableWhere = (value: unknown, depth = 0): boolean => {
   if (depth > 8 || !isPlain(value)) return false
@@ -57,6 +66,6 @@ export const usableWhere = (value: unknown, depth = 0): boolean => {
   return keys.every((k) => {
     const v = value[k]
     if (k === 'and' || k === 'or') return Array.isArray(v) && v.length > 0 && v.every((w) => usableWhere(w, depth + 1))
-    return isPlain(v) && Object.keys(v).length > 0
+    return isPlain(v) && operandOk(v)
   })
 }

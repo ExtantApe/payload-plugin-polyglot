@@ -21,6 +21,9 @@ const translator: Translator = {
   },
 }
 const WEIRD: Record<string, () => unknown> = {
+  blankstr: () => '',
+  spaces: () => '   ',
+  tabs: () => '\t\n',
   num: () => 5,
   zero: () => 0,
   obj: () => ({ id: 'A' }),
@@ -54,8 +57,8 @@ beforeAll(async () => {
           onPublish: false,
           memoryScope: ({ doc }) => {
             if (doc.site === 'boom') throw new Error('no site here')
-            if (doc.site === 'blank') return ''
             if (doc.site === 'undef') return undefined as never
+            if (doc.site === 'padded') return '  P  '
             if (typeof doc.site === 'string' && doc.site in WEIRD) return WEIRD[doc.site]!() as never
             return (doc.site as string | undefined) ?? null
           },
@@ -118,15 +121,22 @@ describe('memory layers (2026-12-03)', () => {
     expect(calls.length).toBe(2)
   })
 
-  it('a null scope writes to the base, and an empty string counts as null', async () => {
+  it('a null scope writes to the base', async () => {
     const hub = await page('Hub sentence')
     await translateDocument(payload, 'pages', hub)
     expect((await rowsOf('Hub sentence')).map((r) => r.scope)).toEqual([null])
-    const blank = await page('Blank scope sentence', 'blank')
-    await translateDocument(payload, 'pages', blank)
-    const rows = await payload.find({ collection: 'polyglot-memory' as never, where: { source: { equals: 'Blank scope sentence' } }, overrideAccess: true })
-    expect(rows.docs).toHaveLength(1)
-    expect((rows.docs[0] as unknown as Row).scope ?? null).toBeNull()
+  })
+
+  it('trims spaces around a scope id, so " P " and "P" share one layer', async () => {
+    const padded = await page('Padded sentence', 'padded')
+    await translateDocument(payload, 'pages', padded)
+    expect((await rowsOf('Padded sentence')).map((r) => r.scope)).toEqual(['P'])
+    await seed('Padded known', 'p text', 'P')
+    calls = []
+    const again = await page('Padded known', 'padded')
+    await translateDocument(payload, 'pages', again)
+    expect(await titleEs(again)).toBe('p text')
+    expect(calls).toEqual([])
   })
 
   it('stores the same key under two scopes and refuses a second base row', async () => {
@@ -369,6 +379,16 @@ describe('memoryAccess only accepts a Where with a usable condition (2026-12-03)
     ['a good condition beside an empty or', { scope: { in: ['A'] }, or: [] }],
     ['a field with no operator', { scope: {} }],
     ['a bare value', { scope: 'A' }],
+    ['equals undefined', { scope: { equals: undefined } }],
+    ['in undefined', { scope: { in: undefined } }],
+    ['in holding undefined', { scope: { in: [undefined] } }],
+    ['in holding a good id and undefined', { scope: { in: ['A', undefined] } }],
+    ['equals null', { scope: { equals: null } }],
+    ['in holding null', { scope: { in: [null] } }],
+    ['an empty in list', { scope: { in: [] } }],
+    ['undefined inside an and', { and: [{ scope: { equals: undefined } }] }],
+    ['undefined inside an or', { or: [{ scope: { in: [undefined] } }, { scope: { in: ['A'] } }] }],
+    ['undefined beside a good condition', { source: { equals: 'x' }, scope: { equals: undefined } }],
     ['null', null],
     ['a string', 'scope'],
     ['a number', 1],

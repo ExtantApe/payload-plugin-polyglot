@@ -68,12 +68,13 @@ async function clearReviews(payload: Payload, o: ResolvedPolyglot, collection: s
 /** Which memory layer a document uses: a scope id, or null for the shared base. `ok: false` when the host's callback threw. */
 export type Layer = { scope: string | null; ok: boolean }
 
-/** An empty string means the base. Never stored as an empty string. */
-export const normalizeScope = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
+/** A scope id with its surrounding spaces trimmed; null for anything that is not a string or is empty or only spaces. */
+export const normalizeScope = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null)
 
 /**
- * The memory layer of one document. With no `memoryScope` it is always the base. The callback may answer a string, or
- * `null` or `undefined` for the base. A throw, or any other answer (a number, an object, an array, a boolean), means the
+ * The memory layer of one document. With no `memoryScope` it is always the base. The callback may answer a scope id (spaces
+ * around it are trimmed), or `null` or `undefined` for the base. A throw, or any other answer (an empty or
+ * whitespace-only string, a number, an object, an array, a boolean), means the
  * layer is unknown: the base is read but nothing may be written for this document (`ok: false`), so one site's text never
  * reaches the shared layer by accident.
  */
@@ -81,8 +82,10 @@ export async function layerOf(payload: Payload, o: ResolvedPolyglot, collection:
   if (!o.memoryScope) return { scope: null, ok: true }
   try {
     const answer: unknown = await o.memoryScope({ collection, doc })
-    if (answer === null || answer === undefined || typeof answer === 'string') return { scope: normalizeScope(answer), ok: true }
-    payload.logger.warn({ collection, answered: typeof answer }, 'Polyglot: memoryScope answered something other than a string or null; nothing is written to memory for this document')
+    if (answer === null || answer === undefined) return { scope: null, ok: true }
+    const scope = normalizeScope(answer)
+    if (scope !== null) return { scope, ok: true }
+    payload.logger.warn({ collection, answered: typeof answer }, 'Polyglot: memoryScope answered something other than a scope id, null or undefined (an empty string included); nothing is written to memory for this document')
   } catch (err) {
     payload.logger.warn({ err, collection }, 'Polyglot: memoryScope failed; nothing is written to memory for this document')
   }

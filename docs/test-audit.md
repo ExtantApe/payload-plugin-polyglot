@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-04: memory layers, review round 2
+
+Suite: 206 tests before, 220 after, in 12 files (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).
+
+- **Covered.** `memoryAccess` answers with an undefined or null operand (`equals`, `in`, `in: [undefined]`, a good id beside undefined, `in: [null]`, an empty `in` list, the same inside and/or, and beside a good condition) give 403 on read and delete through the local API and over REST for a signed-in user, with all three rows (two scopes and the base) unchanged. A scope of `''`, spaces or tabs is a failure with no write and no translator call, and still reads the base. `' P '` is trimmed to `P` and shares its layer.
+- **Found by the audit.** `test/enabled.test.ts` "runs with exactly true" failed about one run in eight, even alone and with no change to that file. The test's `after()` mock ran the translation inside the save hook, before the write committed, so it sometimes read the page before it existed. The mock now keeps the work until `settle()` runs it. After the change that file passed 14 runs alone and 4 full-suite runs.
+- **Skipped.** Nothing new beyond the round 1 skips (Postgres and SQLite, two server processes).
+
 ## 2026-12-03: memory layers, review round 1
 
 Suite: 163 tests before, 206 after, in 12 files (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).
@@ -14,7 +22,7 @@ Suite: 163 tests before, 206 after, in 12 files (`npx vitest run`; real Payload 
 
 Suite: 149 tests before, 163 after, in 12 files (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).
 
-- **Covered.** No `memoryScope`: base rows with no scope, one translation shared by every document, single and batch, and memory read only by admin users. Layers: scope row beats base row, base hit writes no site row, a miss writes to the scope and the other scope translates again for its own layer, null and empty-string scopes write to the base. Index: same key under two scopes stored, a second base row and a second scope row refused. A throwing scope: nothing written to any layer, no translator call, failed language reported, base still read. Batch: a sentence two scopes need is sent once and written twice, a sentence the base has is not sent. `memoryAccess`: a `Where` limits reads and deletes, `'yes'`, `false`, `[]` and a throw are refused (403), signed-out is refused, create stays off. Upgrade: `dropLegacyMemoryIndex` drops a hand-made `key_1` (which refused a second layer before), reports false when none is left, and the pair stays unique.
+- **Covered.** No `memoryScope`: base rows with no scope, one translation shared by every document, single and batch, and memory read only by admin users. Layers: scope row beats base row, base hit writes no site row, a miss writes to the scope and the other scope translates again for its own layer, a null scope writes to the base, an empty or whitespace-only scope is a failure, and an id with spaces is trimmed. Index: same key under two scopes stored, a second base row and a second scope row refused. A throwing scope: nothing written to any layer, no translator call, failed language reported, base still read. Batch: a sentence two scopes need is sent once and written twice, a sentence the base has is not sent. `memoryAccess`: a `Where` limits reads and deletes, `'yes'`, `false`, `[]` and a throw are refused (403), signed-out is refused, create stays off. Upgrade: `dropLegacyMemoryIndex` drops a hand-made `key_1` (which refused a second layer before), reports false when none is left, and the pair stays unique.
 - **Skipped.** Payload creating the old index on its own: the old collection definition is gone, so the test makes `key_1` by hand. Postgres and SQLite: the helper and the `scope` query were only run on MongoDB. Payload's own access plumbing for a `Where` beyond what a find and a delete use.
 - **Found by the audit.** Nothing failed on the final code. The first run showed that Payload answers 403 to a refused read instead of an empty list, which the tests now expect.
 
