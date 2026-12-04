@@ -556,3 +556,80 @@ describe('usableWhere: SQL wildcard characters in patterns (2026-12-04)', () => 
     expect(usableWhere({ key: { in: ['a_b', 'c%'] } })).toBe(true)
   })
 })
+
+describe('deleting one memory row answers like reading it (2026-12-04)', () => {
+  const call = (method: string, path: string, headers: Record<string, string> = {}) =>
+    handleEndpoints({ config: payload.config as never, payloadInstanceCacheKey: 'polyglot-scope', request: new Request(`http://localhost/api${path}`, { method, headers }) })
+  const bodyOf = async (res: Response) => ({ status: res.status, body: await res.text() })
+  let auth: Record<string, string>
+  let inScope: string
+  let outOfScope: string
+  const missing = '5f0000000000000000000000'
+
+  beforeAll(async () => {
+    await payload.create({ collection: 'users' as never, data: { email: 'deleter@example.test', password: 'made-up-pass-2' } as never, overrideAccess: true })
+    const login = await handleEndpoints({
+      config: payload.config as never,
+      payloadInstanceCacheKey: 'polyglot-scope',
+      request: new Request('http://localhost/api/users/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'deleter@example.test', password: 'made-up-pass-2' }) }),
+    })
+    auth = { Authorization: `JWT ${((await login.json()) as { token: string }).token}` }
+  })
+
+  const reseed = async () => {
+    await payload.delete({ collection: 'polyglot-memory' as never, where: { source: { equals: 'Delete rows' } }, overrideAccess: true })
+    inScope = String((await seed('Delete rows', 'a', 'A')).id)
+    outOfScope = String((await seed('Delete rows', 'b', 'B')).id)
+    readRule = () => ({ scope: { in: ['A'] } })
+    deleteRule = () => ({ scope: { in: ['A'] } })
+  }
+
+  it('over REST, an id out of scope and an id that does not exist get the same 404 and body as a read', async () => {
+    await reseed()
+    const read = await bodyOf(await call('GET', `/polyglot-memory/${outOfScope}`, auth))
+    expect(read.status).toBe(404)
+    const out = await bodyOf(await call('DELETE', `/polyglot-memory/${outOfScope}`, auth))
+    const none = await bodyOf(await call('DELETE', `/polyglot-memory/${missing}`, auth))
+    expect(out).toEqual(read)
+    expect(none).toEqual(read)
+    expect((await rowsOf('Delete rows')).map((r) => r.scope).sort()).toEqual(['A', 'B'])
+  })
+
+  it('over the Local API with access on, the same two ids answer 404 like a read', async () => {
+    await reseed()
+    const run = (id: string) => payload.delete({ collection: 'polyglot-memory' as never, id, overrideAccess: false, user: admin as never })
+    expect(await status(run(outOfScope))).toBe(404)
+    expect(await status(run(missing))).toBe(404)
+    expect(await rowsOf('Delete rows')).toHaveLength(2)
+  })
+
+  it('an id in scope still deletes, and bulk delete by where matches nothing out of scope', async () => {
+    await reseed()
+    expect((await call('DELETE', `/polyglot-memory/${inScope}`, auth)).status).toBe(200)
+    expect((await rowsOf('Delete rows')).map((r) => r.scope)).toEqual(['B'])
+    await payload.delete({ collection: 'polyglot-memory' as never, where: { source: { equals: 'Delete rows' } }, overrideAccess: false, user: admin as never })
+    expect((await rowsOf('Delete rows')).map((r) => r.scope)).toEqual(['B'])
+  })
+
+  it('a caller whose rule refuses is still refused with 403, for any id', async () => {
+    await reseed()
+    for (const rule of [() => false, () => 'yes', () => { throw new Error('x') }]) {
+      deleteRule = rule
+      expect((await call('DELETE', `/polyglot-memory/${outOfScope}`, auth)).status).toBe(403)
+      expect((await call('DELETE', `/polyglot-memory/${missing}`, auth)).status).toBe(403)
+    }
+    expect((await call('DELETE', `/polyglot-memory/${inScope}`)).status).toBe(403)
+    expect(await rowsOf('Delete rows')).toHaveLength(2)
+  })
+
+  it('update is closed for everyone: an out-of-scope id, a missing id and an in-scope id all answer 403 the same way', async () => {
+    await reseed()
+    const patch = async (id: string) => bodyOf(await handleEndpoints({ config: payload.config as never, payloadInstanceCacheKey: 'polyglot-scope', request: new Request(`http://localhost/api/polyglot-memory/${id}`, { method: 'PATCH', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ text: 'x' }) }) }))
+    const [a, b, c] = [await patch(inScope), await patch(outOfScope), await patch(missing)]
+    expect(a.status).toBe(403)
+    expect(b).toEqual(a)
+    expect(c).toEqual(a)
+    readRule = () => true
+    deleteRule = () => true
+  })
+})

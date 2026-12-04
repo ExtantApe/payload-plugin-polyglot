@@ -1,4 +1,4 @@
-import type { Access, Where, CollectionAfterChangeHook, CollectionBeforeChangeHook, CollectionConfig, Field, Plugin } from 'payload'
+import { NotFound, type Access, type Where, type CollectionAfterChangeHook, type CollectionBeforeChangeHook, type CollectionConfig, type CollectionSlug, type Field, type Plugin } from 'payload'
 
 import { FILLER, SKIP_KEYS } from './text.js'
 import { coverageEndpoint, syncEndpoint } from './endpoints.js'
@@ -55,24 +55,34 @@ const stateCollection = (slug: string): CollectionConfig => ({
 
 /** A host's memory rule: signed in, and `true` or a Where with a usable condition. Anything else, an error included, is no. */
 const memoryRule =
-  (rule: MemoryAccess | undefined): Access =>
-  async ({ req }) => {
+  (rule: MemoryAccess | undefined, slug: string, byId = false): Access =>
+  async ({ req, id }) => {
     if (!rule) return managers({ req } as never)
     if (!req.user) return false
+    let answer: unknown
     try {
-      const answer = await rule({ req })
-      if (answer === true) return true
-      return usableWhere(answer) ? (answer as Where) : false
+      answer = await rule({ req })
     } catch {
       return false
     }
+    if (answer === true) return true
+    if (!usableWhere(answer)) return false
+    // Payload answers a delete by id with 403 when a Where hides the row, but a read with 404. For one id, answer 404
+    // here too, whether the id is out of scope or does not exist, so a caller cannot tell the two apart.
+    if (byId && id !== undefined && id !== null) {
+      const row = await req.payload.db
+        .findOne({ collection: slug as CollectionSlug, req, where: { and: [{ id: { equals: id } }, answer as Where] } })
+        .catch(() => null)
+      if (!row) throw new NotFound(req.t)
+    }
+    return answer as Where
   }
 
 const memoryCollection = (slug: string, access?: PolyglotOptions['memoryAccess']): CollectionConfig => ({
   slug,
   labels: { singular: 'Translation', plural: 'Translation memory' },
   admin: { useAsTitle: 'source', defaultColumns: ['locale', 'source', 'text', 'createdAt'], description: 'Every machine-translated sentence, reused so nothing is translated twice.' },
-  access: { read: memoryRule(access?.read), create: () => false, update: () => false, delete: memoryRule(access?.delete) },
+  access: { read: memoryRule(access?.read, slug), create: () => false, update: () => false, delete: memoryRule(access?.delete, slug, true) },
   // One row per sentence per layer: the same key may exist once in the base (no scope) and once per scope.
   indexes: [{ fields: ['key', 'scope'], unique: true }],
   fields: [

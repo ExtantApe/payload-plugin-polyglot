@@ -194,7 +194,7 @@ access arguments (`{ req }`) and return `true` or a `Where` with at least one co
 `{ or: [] }`, or a nest of those, since an empty Where matches every row), a Date, a string, a throw,
 a field other than `scope`, `key`, `locale`, `source` or `text` (date and id fields are out: Payload drops a clause whose value it can't parse and matches every row), an operator that isn't `equals`, `not_equals`, `in`, `not_in`, `like`, `not_like`, `contains` or `exists` (Payload drops an unknown one and matches every row), an operand that isn't a string (a list of strings for `in` and `not_in`, a boolean for `exists`), an empty, whitespace-only or over-200-character `like`, `not_like` or `contains`, one holding `%`, `_` or a backslash (SQL adapters can read those as wildcards, so `like: '%'` could match every row; use `equals` or `in` for exact values), a list with a hole, and any operand that is `undefined` or `null` (`{ scope: { equals: user.site } }` with no site would
 otherwise run as a match on the shared base) or an empty list.
-A refused read or delete gets a 403. Signed-out requests are always refused. Leave one out and
+A refused read or delete gets a 403. Deleting one id that is out of the Where, or doesn't exist, gets the same 404 as reading it. Signed-out requests are always refused. Leave one out and
 `canManage` decides it as before. Create and update stay off.
 
 Polyglot refuses to start when `memoryAccess.read` or `memoryAccess.delete` is set to anything but a

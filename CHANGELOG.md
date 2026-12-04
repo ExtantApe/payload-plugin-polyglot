@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Deleting a memory row by id answers like reading it.** An id the caller can't see and an id that doesn't exist both get the same 404 and body, over REST and the Local API, where delete used to answer 403 for an out-of-scope id. Bulk delete by `where` still matches only rows in scope. A refused rule and signed-out requests still get 403. Nothing is allowed that wasn't before.
+
+Tested: new tests in `test/memory-scope.test.ts` (REST and Local API, in scope, out of scope, missing id, refused rule, update). MongoDB only.
+
+Not tested: GraphQL, Postgres and SQLite.
+
 ## 0.5.2 (2026-12-04)
 
 - **Security release: yes, hardening. Host action: a `usableWhere` rule that puts `%`, `_` or a backslash in a `like`, `not_like` or `contains` pattern now gets a 403; switch it to `equals` or `in`.**
