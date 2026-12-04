@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Security release: yes, hardening. Host action: none. A signed-out `POST /api/<memorySlug>/access/:id` now gets a 403 for every id, where it got 200 for an id that exists and 404 for one that doesn't.**
+- **The permissions route for one memory row no longer shows whether an id exists.** Payload loads the row with access off before it runs access, so the memory collection now has its own `POST /access/:id`, listed ahead of Payload's. Signed out gets one 403 for every id. A signed-in caller gets the same 404 as a read for an id outside their read scope and for one that doesn't exist. A row the caller can read answers as before.
+- **A row the caller can read but not delete answers normally in the permissions check.** The 404 from 0.5.3 was thrown for any call to the delete rule with an id, including Payload's permissions check, which could break the admin edit view for such a row. It is now thrown only for a real delete, so the check answers `delete: false`. `DELETE /:id` still answers 404 for ids out of scope, missing, or readable but not deletable.
+
+Tested: new tests in `test/memory-scope.test.ts` (signed out, signed in with a narrower scope, refused read rule, readable and deletable row, readable and read-only row over REST and through Payload's `docAccessOperation`, delete by id). MongoDB only.
+
+Not tested: the Next.js admin edit view itself (reasoned from the call it makes, `docAccessOperation`, which the test runs directly), GraphQL, Postgres and SQLite.
+
 ## 0.5.3 (2026-12-04)
 
 - **Security release: yes, hardening. Host action: none. A client that relied on a 403 for deleting an id outside its scope now gets a 404.**

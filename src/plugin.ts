@@ -1,4 +1,4 @@
-import { NotFound, type Access, type Where, type CollectionAfterChangeHook, type CollectionBeforeChangeHook, type CollectionConfig, type CollectionSlug, type Field, type Plugin } from 'payload'
+import { Forbidden, NotFound, docAccessOperation, type Access, type Endpoint, type Where, type CollectionAfterChangeHook, type CollectionBeforeChangeHook, type CollectionConfig, type CollectionSlug, type Field, type Plugin } from 'payload'
 
 import { FILLER, SKIP_KEYS } from './text.js'
 import { coverageEndpoint, syncEndpoint } from './endpoints.js'
@@ -56,7 +56,7 @@ const stateCollection = (slug: string): CollectionConfig => ({
 /** A host's memory rule: signed in, and `true` or a Where with a usable condition. Anything else, an error included, is no. */
 const memoryRule =
   (rule: MemoryAccess | undefined, slug: string, byId = false): Access =>
-  async ({ req, id }) => {
+  async ({ req, id, collectionConfig }) => {
     if (!rule) return managers({ req } as never)
     if (!req.user) return false
     let answer: unknown
@@ -69,7 +69,9 @@ const memoryRule =
     if (!usableWhere(answer)) return false
     // Payload answers a delete by id with 403 when a Where hides the row, but a read with 404. For one id, answer 404
     // here too, whether the id is out of scope or does not exist, so a caller cannot tell the two apart.
-    if (byId && id !== undefined && id !== null) {
+    // Only for a real delete: Payload's permissions check (`/access/:id`, the admin edit view) also calls this with the
+    // collection config, and there a row the caller can read but not delete must answer `delete: false`, not 404.
+    if (byId && id !== undefined && id !== null && !collectionConfig) {
       const row = await req.payload.db
         .findOne({ collection: slug as CollectionSlug, req, where: { and: [{ id: { equals: id } }, answer as Where] } })
         .catch(() => null)
@@ -78,8 +80,28 @@ const memoryRule =
     return answer as Where
   }
 
+/**
+ * POST /api/<memory>/access/:id. Payload loads the document with access off before it runs access, so its own route
+ * answers 200 for an id that exists and 404 for one that doesn't, even signed out. This route is listed first, so it
+ * wins: it makes the caller pass the same read as GET /:id first. Signed out gets one 403 for every id, and a signed-in
+ * caller gets 404 for an id outside their read scope and for one that doesn't exist. Readable rows answer as Payload does.
+ */
+const memoryAccessEndpoint = (slug: string): Endpoint => ({
+  path: '/access/:id',
+  method: 'post',
+  handler: async (req) => {
+    const id = req.routeParams?.id
+    if (typeof id !== 'string' || !id) throw new NotFound(req.t)
+    if (!req.user) throw new Forbidden(req.t)
+    await req.payload.findByID({ collection: slug as CollectionSlug, id, depth: 0, overrideAccess: false, req })
+    const collection = req.payload.collections[slug as CollectionSlug]!
+    return Response.json(await docAccessOperation({ id, collection, data: req.data, req }), { status: 200 })
+  },
+})
+
 const memoryCollection = (slug: string, access?: PolyglotOptions['memoryAccess']): CollectionConfig => ({
   slug,
+  endpoints: [memoryAccessEndpoint(slug)],
   labels: { singular: 'Translation', plural: 'Translation memory' },
   admin: { useAsTitle: 'source', defaultColumns: ['locale', 'source', 'text', 'createdAt'], description: 'Every machine-translated sentence, reused so nothing is translated twice.' },
   access: { read: memoryRule(access?.read, slug), create: () => false, update: () => false, delete: memoryRule(access?.delete, slug, true) },

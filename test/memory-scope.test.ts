@@ -1,6 +1,6 @@
 import { mongooseAdapter } from '@payloadcms/db-mongodb'
 import { MongoMemoryReplSet } from 'mongodb-memory-server'
-import { buildConfig, getPayload, handleEndpoints, type Payload } from 'payload'
+import { buildConfig, docAccessOperation, getPayload, handleEndpoints, type Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { dropLegacyMemoryIndex, hasLegacyMemoryIndex, memoryKey, polyglotPlugin, syncAll, translateDocument, type Item, type Translator } from '../src/index.js'
@@ -629,6 +629,98 @@ describe('deleting one memory row answers like reading it (2026-12-04)', () => {
     expect(a.status).toBe(403)
     expect(b).toEqual(a)
     expect(c).toEqual(a)
+    readRule = () => true
+    deleteRule = () => true
+  })
+})
+
+describe('the document access route does not reveal memory ids (2026-12-04)', () => {
+  const call = (method: string, path: string, headers: Record<string, string> = {}) =>
+    handleEndpoints({ config: payload.config as never, payloadInstanceCacheKey: 'polyglot-scope', request: new Request(`http://localhost/api${path}`, { method, headers }) })
+  const bodyOf = async (res: Response) => ({ status: res.status, body: await res.text() })
+  const missing = '5f0000000000000000000001'
+  type Perm = boolean | { permission: boolean } | undefined
+  type Perms = { read?: Perm; delete?: Perm }
+  const can = (p: Perm) => (typeof p === 'object' ? p.permission : Boolean(p))
+  let auth: Record<string, string>
+  let inScope: string
+  let outOfScope: string
+  let readOnly: string
+
+  beforeAll(async () => {
+    await payload.create({ collection: 'users' as never, data: { email: 'prober@example.test', password: 'made-up-pass-3' } as never, overrideAccess: true })
+    const login = await handleEndpoints({
+      config: payload.config as never,
+      payloadInstanceCacheKey: 'polyglot-scope',
+      request: new Request('http://localhost/api/users/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'prober@example.test', password: 'made-up-pass-3' }) }),
+    })
+    auth = { Authorization: `JWT ${((await login.json()) as { token: string }).token}` }
+  })
+
+  const reseed = async () => {
+    await payload.delete({ collection: 'polyglot-memory' as never, where: { source: { equals: 'Probe rows' } }, overrideAccess: true })
+    inScope = String((await seed('Probe rows', 'a', 'A')).id)
+    outOfScope = String((await seed('Probe rows', 'b', 'B')).id)
+    readOnly = String((await seed('Probe rows', 'c', 'C')).id)
+    readRule = () => ({ scope: { in: ['A', 'C'] } })
+    deleteRule = () => ({ scope: { in: ['A'] } })
+  }
+  const access = (id: string, headers: Record<string, string> = {}) => call('POST', `/polyglot-memory/access/${id}`, headers)
+
+  it('signed out, an existing id and a missing id get the same answer', async () => {
+    await reseed()
+    const [a, b, c] = [await bodyOf(await access(inScope)), await bodyOf(await access(outOfScope)), await bodyOf(await access(missing))]
+    expect(a.status).toBe(403)
+    expect(b).toEqual(a)
+    expect(c).toEqual(a)
+  })
+
+  it('signed in with a narrower scope, an out-of-scope id and a missing id get the same 404 as a read', async () => {
+    await reseed()
+    const read = await bodyOf(await call('GET', `/polyglot-memory/${outOfScope}`, auth))
+    expect(read.status).toBe(404)
+    expect(await bodyOf(await access(outOfScope, auth))).toEqual(read)
+    expect(await bodyOf(await access(missing, auth))).toEqual(read)
+  })
+
+  it('a caller whose read rule refuses gets one 403 for every id', async () => {
+    await reseed()
+    readRule = () => false
+    const [a, b] = [await bodyOf(await access(inScope, auth)), await bodyOf(await access(missing, auth))]
+    expect(a.status).toBe(403)
+    expect(b).toEqual(a)
+  })
+
+  it('a row the caller can read and delete answers with both permissions', async () => {
+    await reseed()
+    const res = await access(inScope, auth)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as Perms
+    expect(can(body.read)).toBe(true)
+    expect(can(body.delete)).toBe(true)
+  })
+
+  it('a row the caller can read but not delete answers 200 with delete false, over REST and in the call the admin edit view makes', async () => {
+    await reseed()
+    const res = await access(readOnly, auth)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as Perms
+    expect(can(body.read)).toBe(true)
+    expect(can(body.delete)).toBe(false)
+    // The admin edit view calls this operation directly, with no HTTP route in between.
+    const req = { payload, user: { id: 'a1', collection: 'users' }, t: (k: string) => k } as never
+    const direct = (await docAccessOperation({ id: readOnly, collection: payload.collections['polyglot-memory' as never] as never, data: {}, req })) as unknown as Perms
+    expect(can(direct.read)).toBe(true)
+    expect(can(direct.delete)).toBe(false)
+  })
+
+  it('delete by id still answers 404 for out-of-scope, missing and read-only ids, and removes nothing', async () => {
+    await reseed()
+    const read = await bodyOf(await call('GET', `/polyglot-memory/${outOfScope}`, auth))
+    expect(await bodyOf(await call('DELETE', `/polyglot-memory/${outOfScope}`, auth))).toEqual(read)
+    expect(await bodyOf(await call('DELETE', `/polyglot-memory/${missing}`, auth))).toEqual(read)
+    expect((await call('DELETE', `/polyglot-memory/${readOnly}`, auth)).status).toBe(404)
+    expect(await rowsOf('Probe rows')).toHaveLength(3)
     readRule = () => true
     deleteRule = () => true
   })
