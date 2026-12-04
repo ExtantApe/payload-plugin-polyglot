@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-04: deleting one memory row answers like reading it
+
+Suite: 296 tests before, 301 after (`npx vitest run`; real Payload with in-memory MongoDB, fake translator). The two main tests failed before the fix (403 instead of 404) and pass after.
+
+- **Covered.** `DELETE /api/<memory>/:id` and the Local API with `overrideAccess: false`: an id outside the caller's scope and an id that doesn't exist both get the same 404 and body as reading the out-of-scope id. An in-scope id still deletes. Bulk delete by `where` matches nothing out of scope. A refused rule (false, a string, a throw) or a signed-out caller still gets 403 for every id. Update is closed for everyone and answers one 403 for in-scope, out-of-scope and missing ids.
+- **Why.** Payload answers a delete by id with 403 when a Where hides the row, and a read with 404, so a caller could test whether an id exists. The delete rule now looks the id up inside the caller's scope and answers 404 when it isn't there.
+- **Skipped.** GraphQL, Postgres and SQLite were not run. Bulk delete was checked through the Local API only.
+
 ## 2026-12-04: SQL wildcards in memory access patterns
 
 Suite: 274 tests before, 296 after (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).
