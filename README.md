@@ -198,6 +198,31 @@ A refused read or delete gets a 403. Deleting one id that is out of the Where, o
 Payload's permissions route for one row, `POST /api/<memorySlug>/access/:id`, loads the row before it checks access, so on its own it answers 200 for an id that exists and 404 for one that doesn't, even signed out. Polyglot registers its own route at that path on the memory collection, ahead of Payload's. It asks for the same read as `GET /:id` first: signed out gets a 403 for every id, and a signed-in caller gets a 404 for an id outside their read scope and for one that doesn't exist. A row the caller can read answers as Payload does, with `delete: false` when the delete rule hides it. GraphQL's `docAccessPolyglotMemory(id)` query loads the row the same way, so Polyglot wraps it with the same guard (through `graphQL.queries`, which still runs your own): signed out gets a Forbidden error for every id, and a signed-in caller gets Not Found for an id outside their read scope and for one that doesn't exist. The other GraphQL queries and mutations for the collection are Payload's own and follow its access rules. If you define the memory collection yourself, or add your own `/access/:id` endpoint to it, neither guard is in place. Leave one out and
 `canManage` decides it as before. Create and update stay off.
 
+**When the GraphQL guard is lost.** Payload builds one `graphQL.queries` function for the whole config, and Polyglot sets it. The guard is a copy of the `docAccessPolyglotMemory` query (the `docAccess` query whose type is the memory collection's), returned under that same name. Two things drop it:
+
+- Your own `graphQL.queries` returns an entry with that name. Polyglot calls your function and your entries win on a clash, so yours replaces the guard.
+- A plugin listed after Polyglot sets `graphQL.queries` without calling the one it was given. Whatever was there before, Polyglot's function included, is gone.
+
+To keep it, don't return that query name from your own `queries`. In any later plugin or config, call the existing `graphQL.queries` and spread what it returns:
+
+```ts
+const keepEarlierQueries = (config: Config): Config => {
+  const earlier = config.graphQL?.queries
+  return {
+    ...config,
+    graphQL: {
+      ...config.graphQL,
+      queries: (GraphQL, args) => ({
+        ...earlier?.(GraphQL, args),
+        myQuery: { type: GraphQL.GraphQLString, resolve: () => 'hello' },
+      }),
+    },
+  }
+}
+```
+
+The REST route is a collection endpoint and isn't affected by `graphQL.queries`.
+
 Polyglot refuses to start when `memoryAccess.read` or `memoryAccess.delete` is set to anything but a
 function, `false` and `true` included. To use the default, leave it out.
 
