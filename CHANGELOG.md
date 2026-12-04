@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 (2026-12-04)
+
+- **Security release: no. Host action: none.** Updates the `dompurify` dependency from 3.4.17 to 3.5.1.
+
 ## 0.5.0 (2026-12-04)
 
 - **Security release: no. Host action: only if you turn on `memoryScope` on an existing MongoDB (see Memory index changes below).**
