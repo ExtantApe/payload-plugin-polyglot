@@ -1,6 +1,6 @@
 {
   "name": "@extantape/payload-plugin-polyglot",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "Translation for Payload: keeps content in every language, a little at a time, translating on publish and in a sweep, remembering every sentence, and never overwriting a human-reviewed translation.",
   "homepage": "https://github.com/ExtantApe/payload-plugin-polyglot#readme",
   "bugs": {
