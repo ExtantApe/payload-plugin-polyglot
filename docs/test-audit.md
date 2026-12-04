@@ -2,7 +2,15 @@
 
 Newest first.
 
-## 2026-12-04: memory layers, review round 4
+## 2026-12-04: SQL wildcards in memory access patterns
+
+Suite: 274 tests before, 296 after (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).
+
+- **Covered.** `like`, `not_like` and `contains` patterns holding `%`, `_` or a backslash (alone, at either end, in the middle, and inside and/or) are refused by `usableWhere`. A plain pattern is still accepted, and `equals` and `in` still take those characters.
+- **Why refuse.** SQL adapters can read `%` and `_` as wildcards, so `like: '%'` could match every row in a scope. Escaping depends on adapter internals the suite can't run, so the characters are refused on every adapter instead.
+- **Skipped.** Postgres and SQLite were not run, so the wildcard behavior itself is unconfirmed there; the refusal doesn't depend on it. The 403 path is the one already covered for other refused operands.
+
+## 2026-12-04: memory layers, review round 5
 
 Suite: 259 tests before, 274 after, in 12 files (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).
 

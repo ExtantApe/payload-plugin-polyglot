@@ -54,6 +54,8 @@ const LIST_OPS = new Set(['in', 'not_in'])
 const PATTERN_OPS = new Set(['like', 'not_like', 'contains'])
 /** The longest `like` / `contains` pattern a rule may use. */
 export const MAX_PATTERN = 200
+// SQL wildcard and escape characters. SQL adapters can read them as wildcards, so a pattern holding one is refused on every adapter.
+const SQL_WILDCARD = /[%_\\]/
 
 /** One operator and its operand. Unknown operators (a typo, other case, geo and comparison operators) are refused: Payload drops what it doesn't know and matches every row. */
 const conditionOk = (op: string, v: unknown): boolean => {
@@ -63,7 +65,7 @@ const conditionOk = (op: string, v: unknown): boolean => {
     for (let i = 0; i < v.length; i++) if (!(i in v) || typeof v[i] !== 'string') return false // a hole is a missing value
     return true
   }
-  if (PATTERN_OPS.has(op)) return typeof v === 'string' && v.trim() !== '' && v.length <= MAX_PATTERN // an empty pattern matches every row
+  if (PATTERN_OPS.has(op)) return typeof v === 'string' && v.trim() !== '' && v.length <= MAX_PATTERN && !SQL_WILDCARD.test(v) // an empty pattern matches every row
   if (op === 'exists') return typeof v === 'boolean'
   return false
 }
@@ -73,7 +75,8 @@ const conditionOk = (op: string, v: unknown): boolean => {
  * every `and` / `or` is a non-empty, dense list of such Wheres, every other key is one of `scope`, `key`, `locale`,
  * `source` and `text`, and every condition uses a known operator (`equals`, `not_equals`, `in`, `not_in`, `like`,
  * `not_like`, `contains`, `exists`) with a real operand: a string, a non-empty list of strings with no holes, a boolean
- * for `exists`. A `like` or `contains` pattern is non-blank and at most 200 characters. `{}`, `{ and: [] }`, a Date, an
+ * for `exists`. A `like`, `not_like` or `contains` pattern is non-blank, at most 200 characters and holds no `%`, `_` or backslash:
+ * SQL adapters can read those as wildcards, so `like: '%'` could match every row. `{}`, `{ and: [] }`, a Date, an
  * unknown field or operator (Payload drops it and matches every row), a date or id field, an undefined or null operand
  * (it runs as a match on the shared base), an empty list and an empty `like` or `contains` are all refused.
  */

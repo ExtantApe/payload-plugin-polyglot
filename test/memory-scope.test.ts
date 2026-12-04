@@ -539,3 +539,20 @@ describe('usableWhere: the operators it accepts (2026-12-04)', () => {
     for (const f of ['id', 'createdAt', 'updatedAt']) expect(usableWhere({ [f]: { equals: 'x' } })).toBe(false)
   })
 })
+
+describe('usableWhere: SQL wildcard characters in patterns (2026-12-04)', () => {
+  const chars = ['%', '_', '\\', 'a%', '%a', 'a_b', 'a\\b']
+  for (const op of ['like', 'not_like', 'contains'])
+    for (const c of chars)
+      it(`refuses ${op} ${JSON.stringify(c)}`, async () => {
+        const { usableWhere } = await import('../src/access.js')
+        expect(usableWhere({ source: { [op]: c } })).toBe(false)
+        expect(usableWhere({ and: [{ scope: { equals: 'A' } }, { text: { [op]: c } }] })).toBe(false)
+      })
+  it('still accepts a plain pattern, and wildcard characters in equals and in', async () => {
+    const { usableWhere } = await import('../src/access.js')
+    expect(usableWhere({ source: { like: 'hello world' } })).toBe(true)
+    expect(usableWhere({ source: { equals: '100%' } })).toBe(true)
+    expect(usableWhere({ key: { in: ['a_b', 'c%'] } })).toBe(true)
+  })
+})
