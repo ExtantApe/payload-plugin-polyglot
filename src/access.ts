@@ -44,20 +44,35 @@ const isPlain = (v: unknown): v is Record<string, unknown> => {
   return proto === Object.prototype || proto === null
 }
 
-/** An operand that Payload could read as "no value" (undefined, null) or that holds one, or an empty list, is refused: it can match the shared base. */
-const operandOk = (v: unknown, depth = 0): boolean => {
-  if (depth > 8 || v === undefined || v === null) return false
-  if (Array.isArray(v)) return v.length > 0 && v.every((x) => operandOk(x, depth + 1))
-  if (isPlain(v)) return Object.keys(v).length > 0 && Object.values(v).every((x) => operandOk(x, depth + 1))
-  return true
+/** The fields of the memory collection a `memoryAccess` Where may name. Anything else is refused. */
+const FIELDS = new Set(['id', 'key', 'locale', 'source', 'text', 'scope', 'createdAt', 'updatedAt'])
+const SCALAR_OPS = new Set(['equals', 'not_equals', 'greater_than', 'greater_than_equal', 'less_than', 'less_than_equal'])
+const LIST_OPS = new Set(['in', 'not_in'])
+const PATTERN_OPS = new Set(['like', 'not_like', 'contains'])
+
+const scalar = (v: unknown) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
+
+/** One operator and its operand. Unknown operators (a typo, other case, geo operators) are refused: Payload drops them and matches every row. */
+const conditionOk = (op: string, v: unknown): boolean => {
+  if (SCALAR_OPS.has(op)) return scalar(v)
+  if (LIST_OPS.has(op)) {
+    if (!Array.isArray(v) || v.length === 0) return false
+    for (let i = 0; i < v.length; i++) if (!(i in v) || !scalar(v[i])) return false // a hole is a missing value
+    return true
+  }
+  if (PATTERN_OPS.has(op)) return typeof v === 'string' && v.trim() !== '' // an empty pattern matches every row
+  if (op === 'exists') return typeof v === 'boolean'
+  return false
 }
 
 /**
- * Is this a Where that really limits rows? A plain object with at least one condition, where every `and` / `or` is a
- * non-empty list of such Wheres and every other key holds a non-empty operator object whose operands are all real
- * values: `{ scope: { in: ['a'] } }`. `{}`, `{ and: [] }`, `{ or: [] }`, a Date, nests that end up empty, an operand
- * that is undefined or null (`{ scope: { equals: undefined } }` runs as a match on rows with no scope, the shared
- * base), `undefined` or null inside a list, and an empty list are all refused.
+ * Is this a Where that really limits rows? Fail closed: only a plain object with at least one condition passes, where
+ * every `and` / `or` is a non-empty, dense list of such Wheres, every other key is a field of the memory collection, and
+ * every condition uses a known operator (`equals`, `not_equals`, `in`, `not_in`, `like`, `not_like`, `contains`,
+ * `exists`, `greater_than`, `greater_than_equal`, `less_than`, `less_than_equal`) with a real operand: a string, number
+ * or boolean, or a non-empty list of them with no holes. `{}`, `{ and: [] }`, a Date, an unknown field or operator
+ * (Payload drops it and matches every row), an undefined or null operand (it runs as a match on the shared base), an
+ * empty list and an empty `like` or `contains` are all refused.
  */
 export const usableWhere = (value: unknown, depth = 0): boolean => {
   if (depth > 8 || !isPlain(value)) return false
@@ -65,7 +80,13 @@ export const usableWhere = (value: unknown, depth = 0): boolean => {
   if (!keys.length) return false
   return keys.every((k) => {
     const v = value[k]
-    if (k === 'and' || k === 'or') return Array.isArray(v) && v.length > 0 && v.every((w) => usableWhere(w, depth + 1))
-    return isPlain(v) && operandOk(v)
+    if (k === 'and' || k === 'or') {
+      if (!Array.isArray(v) || v.length === 0) return false
+      for (let i = 0; i < v.length; i++) if (!(i in v) || !usableWhere(v[i], depth + 1)) return false
+      return true
+    }
+    if (!FIELDS.has(k) || !isPlain(v)) return false
+    const ops = Object.keys(v)
+    return ops.length > 0 && ops.every((op) => conditionOk(op, v[op]))
   })
 }

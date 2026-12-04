@@ -389,6 +389,29 @@ describe('memoryAccess only accepts a Where with a usable condition (2026-12-03)
     ['undefined inside an and', { and: [{ scope: { equals: undefined } }] }],
     ['undefined inside an or', { or: [{ scope: { in: [undefined] } }, { scope: { in: ['A'] } }] }],
     ['undefined beside a good condition', { source: { equals: 'x' }, scope: { equals: undefined } }],
+    ['an upper-case operator', { scope: { EQUALS: 'B' } }],
+    ['a mixed-case operator', { scope: { Equals: 'B' } }],
+    ['an unknown operator', { scope: { foo: 'B' } }],
+    ['an unknown field', { foo: 'B' }],
+    ['an unknown field with an operator', { foo: { equals: 'B' } }],
+    ['a parsed __proto__ field', JSON.parse('{"__proto__":{"equals":"B"}}')],
+    ['a parsed __proto__ operator', JSON.parse('{"scope":{"__proto__":"B"}}')],
+    ['a geo operator', { scope: { near: '1,2' } }],
+    ['the all operator', { scope: { all: ['B'] } }],
+    ['a good operator beside a typo', { scope: { equals: 'B', EQUALS: 'B' } }],
+    ['an unknown operator inside an and', { and: [{ scope: { EQUALS: 'B' } }] }],
+    ['an unknown operator inside an or', { or: [{ scope: { equals: 'A' } }, { scope: { foo: 'B' } }] }],
+    ['a sparse in list', { scope: { in: new Array(1) } }],
+    ['an in list with a hole', { scope: { in: [, 'B'] } }],
+    ['a sparse and list', { and: new Array(1) }],
+    ['an and list with a hole', { and: [, { scope: { equals: 'A' } }] }],
+    ['an empty like', { scope: { like: '' } }],
+    ['a whitespace like', { scope: { like: ' ' } }],
+    ['an empty contains', { scope: { contains: '' } }],
+    ['an empty not_like', { scope: { not_like: '' } }],
+    ['exists that is not a boolean', { scope: { exists: 'true' } }],
+    ['an object operand', { scope: { equals: { a: 1 } } }],
+    ['a Date operand', { scope: { equals: new Date() } }],
     ['null', null],
     ['a string', 'scope'],
     ['a number', 1],
@@ -468,5 +491,35 @@ describe('memoryAccess options that cannot work refuse to start (2026-12-03)', (
     expect(() => start({ read: () => true })).not.toThrow()
     expect(() => start({})).not.toThrow()
     expect(() => start(undefined)).not.toThrow()
+  })
+})
+
+describe('usableWhere: the operators it accepts (2026-12-04)', () => {
+  const ok: [string, unknown][] = [
+    ['equals', { scope: { equals: 'A' } }],
+    ['not_equals', { scope: { not_equals: 'A' } }],
+    ['in', { scope: { in: ['A', 'B'] } }],
+    ['not_in', { scope: { not_in: ['A'] } }],
+    ['like', { source: { like: 'hello' } }],
+    ['not_like', { source: { not_like: 'hello' } }],
+    ['contains', { source: { contains: 'hello' } }],
+    ['exists', { scope: { exists: true } }],
+    ['greater_than', { createdAt: { greater_than: '2026-01-01' } }],
+    ['greater_than_equal', { createdAt: { greater_than_equal: '2026-01-01' } }],
+    ['less_than', { createdAt: { less_than: '2027-01-01' } }],
+    ['less_than_equal', { createdAt: { less_than_equal: '2027-01-01' } }],
+    ['every field name', { and: ['id', 'key', 'locale', 'source', 'text', 'scope', 'createdAt', 'updatedAt'].map((f) => ({ [f]: { equals: 'x' } })) }],
+    ['two operators on one field', { createdAt: { greater_than: '2026-01-01', less_than: '2027-01-01' } }],
+    ['and and or nested', { and: [{ or: [{ scope: { equals: 'A' } }, { scope: { in: ['B'] } }] }, { locale: { equals: 'es' } }] }],
+  ]
+  for (const [label, where] of ok)
+    it(`accepts ${label}`, async () => {
+      const { usableWhere } = await import('../src/access.js')
+      expect(usableWhere(where)).toBe(true)
+    })
+  it('still refuses every unusable shape above', async () => {
+    const { usableWhere } = await import('../src/access.js')
+    expect(usableWhere({ scope: { in: new Array(1) } })).toBe(false)
+    expect(usableWhere({ scope: { like: '' } })).toBe(false)
   })
 })

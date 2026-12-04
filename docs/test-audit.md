@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-04: memory layers, review round 3
+
+Suite: 220 tests before, 259 after, in 12 files (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).
+
+- **Covered.** `usableWhere` is now an allow-list: known memory fields and known operators only. Refused with 403 on read and delete through the local API and over REST for a signed-in user, rows unchanged: `EQUALS`, `Equals`, an unknown operator, an unknown field, a parsed `__proto__` field and operator, `near`, `all`, a good operator beside a typo, unknown operators inside and/or, sparse `in`, `in` and `and` lists with a hole, empty and whitespace `like`, empty `contains` and `not_like`, `exists` that isn't a boolean, object and Date operands. Accepted: each of the twelve operators, every field name, two operators on one field, nested and/or.
+- **Found by the audit.** The count in the CHANGELOG (54 in the scope file) was wrong; it now says 107 and 3. The README has no test count to fix.
+- **Skipped.** Postgres and SQLite, and two server processes dropping the index together (as before). Geo operators (`near`, `within`, `intersects`) have no geo field on this collection, so they are refused rather than tested for matching.
+
 ## 2026-12-04: memory layers, review round 2
 
 Suite: 206 tests before, 220 after, in 12 files (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).
