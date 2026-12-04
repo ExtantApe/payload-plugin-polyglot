@@ -142,7 +142,7 @@ Show visitors what they are reading: `languageStatus(payload, collection, doc, l
 | `identityFields` | `slug`, `generateSlug`, `path` | Never change when another language is saved |
 | `memorySlug` / `stateSlug` | `polyglot-memory` / `polyglot-state` | Collections it adds |
 | `memoryScope` | one shared layer | Which memory layer a document uses: see [Memory layers](#memory-layers) |
-| `memoryAccess` | `canManage` | Who may read and delete memory rows, `true`, `false` or a `Where`: see [Memory layers](#memory-layers) |
+| `memoryAccess` | `canManage` | `{ read?, delete? }`: functions that return `true` or a `Where`, for who may read and delete memory rows: see [Memory layers](#memory-layers) |
 | `statusField` | `translations` | Per-document "Reviewed by a human" languages |
 | `writeContext` | | Context for writes (e.g. `{ disableRevalidate: true }` in scripts) |
 | `onPublish` | `true` | Translate after publishing |
@@ -182,14 +182,21 @@ How it works:
   already has is reused and nothing is written for the scope. Documents with no scope write to the base.
 - **Sweeps.** With a batch translator, a sentence that two scopes need is sent once, then one row is
   saved for each scope that asked. Rows already in one scope's layer are never copied to another.
-- **If `memoryScope` throws,** nothing is written to any layer for that document and its missing
+- **If `memoryScope` throws,** or answers anything but a string, `null` or `undefined` (a number, an
+  object, an array, a boolean), nothing is written to any layer for that document and its missing
   languages count as failed. It never falls back to the base for writing, which would put one site's
   text in the shared layer. Reading falls back to the base, so sentences the base has still apply.
 - **No `memoryScope`:** one layer, exactly as before.
 
-`memoryAccess.read` and `memoryAccess.delete` take Payload's access arguments (`{ req }`) and return
-`true`, `false` or a `Where`. Signed-out requests are always refused, and any other answer or an error
-is no. When you leave one out, `canManage` decides it as before. Create and update stay off.
+`memoryAccess.read` and `memoryAccess.delete` are functions, like `canManage`. They take Payload's
+access arguments (`{ req }`) and return `true` or a `Where` with at least one condition, such as
+`{ scope: { in: ['a', 'b'] } }`. Any other answer is no: `false`, an empty Where (`{}`, `{ and: [] }`,
+`{ or: [] }`, or a nest of those, since an empty Where matches every row), a Date, a string, a throw.
+A refused read or delete gets a 403. Signed-out requests are always refused. Leave one out and
+`canManage` decides it as before. Create and update stay off.
+
+Polyglot refuses to start when `memoryAccess.read` or `memoryAccess.delete` is set to anything but a
+function, `false` and `true` included. To use the default, leave it out.
 
 ### Upgrading an existing memory
 
@@ -206,6 +213,23 @@ await dropLegacyMemoryIndex(payload) // true if it dropped the old index, false 
 
 or in the MongoDB shell: `db.getCollection('polyglot-memories').dropIndex('key_1')` (your `memorySlug`
 pluralized). Sites that use no `memoryScope` don't need to do anything. This is MongoDB only.
+
+With `memoryScope` set on MongoDB, Polyglot also drops that old index itself at start-up and ignores
+"index not found", so two instances starting together are fine. If the index is still there after
+that (the drop was refused, for example), it logs an error naming `key_1`. Until it is gone, a second
+scope's miss is still translated and used for the page, but the row isn't saved, so it is paid for
+again on the next run. A failed save to memory is logged and never fails the request.
+
+`dropLegacyMemoryIndex` is safe to run twice and at the same time as another call.
+
+### Databases other than MongoDB
+
+The layers were tested on MongoDB only. The unique index is on `(key, scope)`, and the shared base
+has no scope, so its `scope` is empty (NULL). Postgres and SQLite treat NULLs as distinct in a unique
+index, so on those databases nothing stops two base rows for the same sentence if two writes race.
+The result is a duplicate row, not wrong text: reads still find the sentence, and only the extra
+row is clutter you can delete. Scoped rows are unaffected. `dropLegacyMemoryIndex` and the
+start-up drop only run on MongoDB.
 
 ## Access
 

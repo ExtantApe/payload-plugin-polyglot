@@ -1,9 +1,9 @@
 import { mongooseAdapter } from '@payloadcms/db-mongodb'
 import { MongoMemoryReplSet } from 'mongodb-memory-server'
-import { buildConfig, getPayload, type Payload } from 'payload'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { buildConfig, getPayload, handleEndpoints, type Payload } from 'payload'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { dropLegacyMemoryIndex, memoryKey, polyglotPlugin, syncAll, translateDocument, type Item, type Translator } from '../src/index.js'
+import { dropLegacyMemoryIndex, hasLegacyMemoryIndex, memoryKey, polyglotPlugin, syncAll, translateDocument, type Item, type Translator } from '../src/index.js'
 
 /** Made-up install with two sites (`site` on each page), a fake translator and the memory layers turned on. */
 let payload: Payload
@@ -19,6 +19,16 @@ const translator: Translator = {
     batches.push(requests.flatMap((r) => r.items.map((i) => i.text)))
     return requests.map((r) => new Map(r.items.map((i) => [i.key, `[${r.locale}] ${i.text}`])))
   },
+}
+const WEIRD: Record<string, () => unknown> = {
+  num: () => 5,
+  zero: () => 0,
+  obj: () => ({ id: 'A' }),
+  emptyobj: () => ({}),
+  arr: () => ['A'],
+  yes: () => true,
+  no: () => false,
+  rejects: () => Promise.reject(new Error('later')),
 }
 let readRule: (args: { req: unknown }) => unknown = () => true
 let deleteRule: (args: { req: unknown }) => unknown = () => true
@@ -45,12 +55,15 @@ beforeAll(async () => {
           memoryScope: ({ doc }) => {
             if (doc.site === 'boom') throw new Error('no site here')
             if (doc.site === 'blank') return ''
+            if (doc.site === 'undef') return undefined as never
+            if (typeof doc.site === 'string' && doc.site in WEIRD) return WEIRD[doc.site]!() as never
             return (doc.site as string | undefined) ?? null
           },
           memoryAccess: { read: (a) => readRule(a) as never, delete: (a) => deleteRule(a) as never },
         }),
       ],
     }),
+    key: 'polyglot-scope',
   })
 }, 120_000)
 
@@ -170,6 +183,38 @@ describe('memory layers (2026-12-03)', () => {
     expect((await rowsOf('Half known')).map((r) => r.scope)).toEqual([null])
   })
 
+  for (const shape of Object.keys(WEIRD)) {
+    it(`a scope answer of "${shape}" is treated as a failure: nothing written, nothing translated, base still read`, async () => {
+      calls = []
+      const miss = await page(`Weird miss ${shape}`, shape)
+      const result = await translateDocument(payload, 'pages', miss)
+      expect(result.failed).toEqual(['es'])
+      expect(result.translated).toEqual([])
+      expect(calls).toEqual([])
+      expect(await rowsOf(`Weird miss ${shape}`)).toEqual([])
+      await seed(`Weird hit ${shape}`, 'from base')
+      const hit = await page(`Weird hit ${shape}`, shape)
+      expect((await translateDocument(payload, 'pages', hit)).translated).toEqual(['es'])
+      expect(await titleEs(hit)).toBe('from base')
+      expect(await rowsOf(`Weird hit ${shape}`)).toHaveLength(1)
+    })
+  }
+
+  it('an undefined scope answer is the base', async () => {
+    const id = await page('Undefined scope sentence', 'undef')
+    await translateDocument(payload, 'pages', id)
+    expect((await rowsOf('Undefined scope sentence')).map((r) => r.scope)).toEqual([null])
+  })
+
+  it('a batch writes nothing for a document whose scope answer is not a string', async () => {
+    batches = []
+    await page('Weird batch sentence', 'num')
+    const report = await syncAll(payload, { useBatch: true })
+    expect(batches.flat()).not.toContain('Weird batch sentence')
+    expect(await rowsOf('Weird batch sentence')).toEqual([])
+    expect(report.pending).toBeGreaterThan(0)
+  })
+
   it('limits memory reads and deletes with a Where, and refuses other answers', async () => {
     await seed('Access rows', 'a', 'A')
     await seed('Access rows', 'b', 'B')
@@ -196,10 +241,13 @@ describe('memory layers (2026-12-03)', () => {
 })
 
 describe('upgrading a memory collection that has the old unique key index', () => {
+  const model = () => (payload.db as unknown as { collections: Record<string, { collection: { createIndex(k: object, o: object): Promise<unknown>; dropIndex(n: string): Promise<unknown> } }> }).collections['polyglot-memory']!
+  const clear = () => payload.delete({ collection: 'polyglot-memory' as never, where: { id: { exists: true } }, overrideAccess: true }) // an old install holds one layer only
+  const warnings = (spy: ReturnType<typeof vi.spyOn>) => spy.mock.calls.map((c: unknown[]) => c.map(String).join(' ')).filter((m: string) => m.includes('key_1'))
+
   it('the old index refuses a second layer until dropLegacyMemoryIndex removes it', async () => {
-    const model = (payload.db as unknown as { collections: Record<string, { collection: { createIndex(k: object, o: object): Promise<unknown> } }> }).collections['polyglot-memory']!
-    await payload.delete({ collection: 'polyglot-memory' as never, where: { id: { exists: true } }, overrideAccess: true }) // an old install holds one layer only
-    await model.collection.createIndex({ key: 1 }, { unique: true, name: 'key_1' })
+    await clear()
+    await model().collection.createIndex({ key: 1 }, { unique: true, name: 'key_1' })
     await seed('Legacy', 'base legacy')
     expect(await status(seed('Legacy', 'site legacy', 'A'))).not.toBe(200)
     expect(await dropLegacyMemoryIndex(payload)).toBe(true)
@@ -207,5 +255,198 @@ describe('upgrading a memory collection that has the old unique key index', () =
     expect((await rowsOf('Legacy')).map((r) => r.scope).sort()).toEqual(['A', null])
     expect(await dropLegacyMemoryIndex(payload)).toBe(false)
     expect(await status(seed('Legacy', 'again', 'A'))).not.toBe(200) // the pair is still unique
+  })
+
+  it('two drops at the same time both finish, and the index is gone', async () => {
+    await clear()
+    await model().collection.createIndex({ key: 1 }, { unique: true, name: 'key_1' })
+    for (let i = 0; i < 5; i++) {
+      const results = await Promise.allSettled([dropLegacyMemoryIndex(payload), dropLegacyMemoryIndex(payload), dropLegacyMemoryIndex(payload)])
+      expect(results.map((r) => r.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled'])
+      expect(await hasLegacyMemoryIndex(payload)).toBe(false)
+      await model().collection.createIndex({ key: 1 }, { unique: true, name: 'key_1' })
+    }
+    await dropLegacyMemoryIndex(payload)
+  })
+
+  it('counts "index not found" from the database as success', async () => {
+    const real = model().collection
+    const original = real.dropIndex.bind(real)
+    await model().collection.createIndex({ key: 1 }, { unique: true, name: 'key_1' })
+    real.dropIndex = async (n: string) => {
+      await original(n)
+      throw Object.assign(new Error('index not found with name [key_1]'), { code: 27, codeName: 'IndexNotFound' })
+    }
+    try {
+      expect(await dropLegacyMemoryIndex(payload)).toBe(false)
+    } finally {
+      real.dropIndex = original
+    }
+    expect(await hasLegacyMemoryIndex(payload)).toBe(false)
+  })
+
+  it('other drop errors still surface', async () => {
+    const real = model().collection
+    const original = real.dropIndex.bind(real)
+    await model().collection.createIndex({ key: 1 }, { unique: true, name: 'key_1' })
+    real.dropIndex = async () => {
+      throw Object.assign(new Error('not authorized'), { code: 13 })
+    }
+    try {
+      await expect(dropLegacyMemoryIndex(payload)).rejects.toThrow('not authorized')
+    } finally {
+      real.dropIndex = original
+      await dropLegacyMemoryIndex(payload)
+    }
+  })
+
+  it('a second site still gets its translation when the old index refuses the row, and the failed save is logged, not thrown', async () => {
+    await clear()
+    await model().collection.createIndex({ key: 1 }, { unique: true, name: 'key_1' })
+    const spy = vi.spyOn(payload.logger, 'warn')
+    try {
+      calls = []
+      const a = await page('Blocked save sentence', 'A')
+      const b = await page('Blocked save sentence', 'B')
+      expect((await translateDocument(payload, 'pages', a)).translated).toEqual(['es'])
+      expect((await translateDocument(payload, 'pages', b)).translated).toEqual(['es'])
+      expect(await titleEs(b)).toBe('[es] Blocked save sentence')
+      expect(await rowsOf('Blocked save sentence')).toHaveLength(1)
+      expect(spy.mock.calls.some((c) => String(c[1] ?? c[0]).includes('could not save a translation'))).toBe(true)
+    } finally {
+      spy.mockRestore()
+      await dropLegacyMemoryIndex(payload)
+    }
+  })
+
+  it('start-up drops the old index when a scope is set', async () => {
+    const { ensureMemoryIndexes } = await import('../src/translate.js')
+    await model().collection.createIndex({ key: 1 }, { unique: true, name: 'key_1' })
+    await ensureMemoryIndexes(payload)
+    expect(await hasLegacyMemoryIndex(payload)).toBe(false)
+  })
+
+  it('start-up logs a loud warning when the index is still there after a failed drop, and does not throw', async () => {
+    const { ensureMemoryIndexes } = await import('../src/translate.js')
+    const real = model().collection
+    const original = real.dropIndex.bind(real)
+    await model().collection.createIndex({ key: 1 }, { unique: true, name: 'key_1' })
+    real.dropIndex = async () => {
+      throw Object.assign(new Error('not authorized'), { code: 13 })
+    }
+    const err = vi.spyOn(payload.logger, 'error')
+    try {
+      await expect(ensureMemoryIndexes(payload)).resolves.toBeUndefined()
+      expect(warnings(err)).toHaveLength(1)
+    } finally {
+      err.mockRestore()
+      real.dropIndex = original
+      await dropLegacyMemoryIndex(payload)
+    }
+  })
+
+  it('start-up is quiet when the index is already gone', async () => {
+    const { ensureMemoryIndexes } = await import('../src/translate.js')
+    const err = vi.spyOn(payload.logger, 'error')
+    try {
+      await ensureMemoryIndexes(payload)
+      expect(warnings(err)).toHaveLength(0)
+    } finally {
+      err.mockRestore()
+    }
+  })
+})
+
+describe('memoryAccess only accepts a Where with a usable condition (2026-12-03)', () => {
+  const unusable: [string, unknown][] = [
+    ['an empty object', {}],
+    ['an empty and', { and: [] }],
+    ['an empty or', { or: [] }],
+    ['a Date', new Date()],
+    ['an and with an empty member', { and: [{}] }],
+    ['an or holding an empty and', { or: [{ and: [] }] }],
+    ['a nest that ends up empty', { and: [{ or: [{ and: [] }] }] }],
+    ['a good condition beside an empty or', { scope: { in: ['A'] }, or: [] }],
+    ['a field with no operator', { scope: {} }],
+    ['a bare value', { scope: 'A' }],
+    ['null', null],
+    ['a string', 'scope'],
+    ['a number', 1],
+    ['an array holding a Where', [{ scope: { in: ['A'] } }]],
+  ]
+  const seedAll = async (name: string) => {
+    await seed(name, 'a', 'A')
+    await seed(name, 'b', 'B')
+    await seed(name, 'c')
+  }
+  const find = (name: string) => payload.find({ collection: 'polyglot-memory' as never, where: { source: { equals: name } }, overrideAccess: false, user: admin as never, pagination: false })
+
+  for (const [label, answer] of unusable) {
+    it(`refuses ${label} for reads and deletes, and nothing changes`, async () => {
+      const name = `Unusable ${label}`
+      await seedAll(name)
+      readRule = () => answer
+      deleteRule = () => answer
+      expect(await status(find(name))).toBe(403)
+      expect(await status(payload.delete({ collection: 'polyglot-memory' as never, where: { source: { equals: name } }, overrideAccess: false, user: admin as never }))).toBe(403)
+      expect(await rowsOf(name)).toHaveLength(3)
+      readRule = () => true
+      deleteRule = () => true
+    })
+  }
+
+  it('accepts a nested Where that has real conditions', async () => {
+    await seedAll('Usable nest')
+    readRule = () => ({ and: [{ source: { equals: 'Usable nest' } }, { or: [{ scope: { in: ['A'] } }, { scope: { in: ['B'] } }] }] })
+    expect(((await find('Usable nest')).docs as unknown as Row[]).map((r) => r.scope).sort()).toEqual(['A', 'B'])
+    readRule = () => true
+  })
+
+  it('over REST, a signed-in non-admin gets 403 for each unusable answer, reads and deletes, and rows stay', async () => {
+    const call = (method: string, path: string, headers: Record<string, string> = {}, body?: string) =>
+      handleEndpoints({ config: payload.config as never, payloadInstanceCacheKey: 'polyglot-scope', request: new Request(`http://localhost/api${path}`, { method, headers, body }) })
+    await payload.create({ collection: 'users' as never, data: { email: 'member@example.test', password: 'made-up-pass-1' } as never, overrideAccess: true })
+    const login = await call('POST', '/users/login', { 'content-type': 'application/json' }, JSON.stringify({ email: 'member@example.test', password: 'made-up-pass-1' }))
+    const token = ((await login.json()) as { token: string }).token
+    expect(token).toBeTruthy()
+    const auth = { Authorization: `JWT ${token}` }
+    const query = `where[source][equals]=${encodeURIComponent('REST rows')}`
+    await seedAll('REST rows')
+    // signed out is refused
+    expect((await call('GET', `/polyglot-memory?${query}`)).status).toBe(403)
+    for (const [label, answer] of unusable) {
+      readRule = () => answer
+      deleteRule = () => answer
+      expect((await call('GET', `/polyglot-memory?${query}`, auth)).status, `read ${label}`).toBe(403)
+      expect((await call('DELETE', `/polyglot-memory?${query}`, auth)).status, `delete ${label}`).toBe(403)
+      expect(await rowsOf('REST rows'), label).toHaveLength(3)
+    }
+    // a usable Where limits what this member sees and deletes
+    readRule = () => ({ scope: { in: ['A'] } })
+    const read = (await (await call('GET', `/polyglot-memory?${query}`, auth)).json()) as { docs: Row[] }
+    expect(read.docs.map((r) => r.scope)).toEqual(['A'])
+    deleteRule = () => ({ scope: { in: ['B'] } })
+    await call('DELETE', `/polyglot-memory?${query}`, auth)
+    expect((await rowsOf('REST rows')).map((r) => r.scope).sort()).toEqual(['A', null])
+    readRule = () => true
+    deleteRule = () => true
+  })
+})
+
+describe('memoryAccess options that cannot work refuse to start (2026-12-03)', () => {
+  const start = (memoryAccess: unknown) =>
+    polyglotPlugin({ collections: { pages: ['title'] }, translator, memoryAccess: memoryAccess as never })({
+      localization: { locales: ['en', 'es'], defaultLocale: 'en' },
+      collections: [{ slug: 'pages', fields: [{ name: 'title', type: 'text' }] }],
+    } as never)
+  for (const [label, value] of [['read false', { read: false }], ['read true', { read: true }], ['delete false', { delete: false }], ['delete true', { delete: true }], ['read a string', { read: 'yes' }], ['delete null', { delete: null }], ['read an object', { read: {} }], ['the option itself a function', () => true], ['the option itself an array', []]] as const)
+    it(`throws for ${label}`, () => {
+      expect(() => start(value)).toThrow(/memoryAccess/)
+    })
+  it('starts with functions, a missing side, or no option', () => {
+    expect(() => start({ read: () => true, delete: () => true })).not.toThrow()
+    expect(() => start({ read: () => true })).not.toThrow()
+    expect(() => start({})).not.toThrow()
+    expect(() => start(undefined)).not.toThrow()
   })
 })

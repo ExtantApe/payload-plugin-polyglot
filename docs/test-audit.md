@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-03: memory layers, review round 1
+
+Suite: 163 tests before, 206 after, in 12 files (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).
+
+- **Covered.** A scope answer that is not a string, null or undefined (5, 0, an object, an empty object, an array, true, false, a rejected promise) writes nothing, calls no translator, still reads the base, and writes nothing in a batch. Undefined is the base. `memoryAccess`: fourteen unusable answers (empty object, empty and/or, nests that end up empty, a Date, a good condition beside an empty or, a field with no operator, bare values, null, string, number, array) give 403 on read and delete with all rows still there, through the local API and over REST for a signed-in user, signed-out is 403 over REST, and a nested Where with real conditions works. Start-up: `read`/`delete` set to false, true, a string, null or an object throw, and functions, one side or nothing do not. Legacy index: three simultaneous drops repeated five times all finish, a simulated IndexNotFound is success, another error surfaces, a leftover `key_1` still gives the second site its text and the failed save is logged, start-up drops it, start-up logs an error when the drop fails and does not throw, and is quiet when the index is gone.
+- **Found by the audit.** The reviewer's two mediums were real: the old code accepted those shapes, and each now has a test that refuses it.
+- **Skipped.** Postgres and SQLite: not run. The README states that a NULL base scope can let duplicate base rows in there. A real second server process dropping the index at the same moment: needs two processes; the overlap is covered with real parallel calls and a simulated IndexNotFound.
+
 ## 2026-12-03: memory layers
 
 Suite: 149 tests before, 163 after, in 12 files (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).

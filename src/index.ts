@@ -1,5 +1,5 @@
 export { polyglotPlugin, localizeFields } from './plugin.js'
-export { Budget, coverage, dropLegacyMemoryIndex, normalizeScope, included, languageStatus, polyglotOf, syncAll, translateDocument, type CoverageRow, type SyncReport } from './translate.js'
+export { Budget, coverage, dropLegacyMemoryIndex, hasLegacyMemoryIndex, normalizeScope, included, languageStatus, polyglotOf, syncAll, translateDocument, type CoverageRow, type SyncReport } from './translate.js'
 export { coverageEndpoint, syncEndpoint } from './endpoints.js'
 export { FILLER, SKIP_KEYS, textsOf, visitPaths, visitText, fingerprint, memoryKey } from './text.js'
 export { microsoftTranslator, type MicrosoftTranslatorOptions } from './microsoft.js'

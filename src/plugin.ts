@@ -3,10 +3,10 @@ import type { Access, Where, CollectionAfterChangeHook, CollectionBeforeChangeHo
 import { FILLER, SKIP_KEYS } from './text.js'
 import { coverageEndpoint, syncEndpoint } from './endpoints.js'
 import { loadSettings, settingsGlobal } from './settings.js'
-import { included, polyglotOf, translateDocument } from './translate.js'
+import { ensureMemoryIndexes, included, polyglotOf, translateDocument } from './translate.js'
 import { forgetReportsHook, keepReviewsHonest, reportEndpoint, reportsCollection, reviewedAccess } from './review.js'
 import { requestEndpoints, requestsCollection, forgetVotesHook } from './requests.js'
-import { mayManage, translationEnabled } from './access.js'
+import { mayManage, translationEnabled, usableWhere } from './access.js'
 import type { MemoryAccess, PolyglotOptions, ResolvedPolyglot } from './types.js'
 
 /** Marks the listed fields localized (paths ignore tabs/rows; `a.b` reaches into array/group `a`). */
@@ -53,7 +53,7 @@ const stateCollection = (slug: string): CollectionConfig => ({
   timestamps: false,
 })
 
-/** A host's memory rule: signed in, and `true` or a Where. Anything else, an error included, is no. */
+/** A host's memory rule: signed in, and `true` or a Where with a usable condition. Anything else, an error included, is no. */
 const memoryRule =
   (rule: MemoryAccess | undefined): Access =>
   async ({ req }) => {
@@ -62,7 +62,7 @@ const memoryRule =
     try {
       const answer = await rule({ req })
       if (answer === true) return true
-      return answer && typeof answer === 'object' && !Array.isArray(answer) ? (answer as Where) : false
+      return usableWhere(answer) ? (answer as Where) : false
     } catch {
       return false
     }
@@ -109,6 +109,13 @@ export const polyglotPlugin =
   (config) => {
     const loc = config.localization
     if (!loc) throw new Error('payload-plugin-polyglot: enable Payload `localization` first.')
+    const access: unknown = options.memoryAccess
+    if (access !== undefined && (access === null || typeof access !== 'object' || Array.isArray(access))) throw new Error('payload-plugin-polyglot: `memoryAccess` must be an object with `read` and `delete` functions.')
+    for (const name of ['read', 'delete'] as const) {
+      const rule = (access as Record<string, unknown> | undefined)?.[name]
+      if (rule !== undefined && typeof rule !== 'function')
+        throw new Error(`payload-plugin-polyglot: \`memoryAccess.${name}\` must be a function that returns true or a Where (got ${typeof rule}: ${String(rule)}). Leave it out to use \`canManage\`.`)
+    }
     const codes = loc.locales.map((l) => (typeof l === 'string' ? l : l.code))
     const resolved: ResolvedPolyglot = {
       collections: options.collections,
@@ -188,6 +195,10 @@ export const polyglotPlugin =
     return {
       ...config,
       custom: { ...config.custom, polyglot: resolved },
+      onInit: async (payload) => {
+        await config.onInit?.(payload)
+        await ensureMemoryIndexes(payload)
+      },
       endpoints: [...(config.endpoints ?? []), coverageEndpoint, syncEndpoint, ...(resolved.requests ? requestEndpoints : []), ...(resolved.reports ? [reportEndpoint] : [])],
       globals: resolved.settings && !(config.globals ?? []).some((g) => g.slug === resolved.settingsSlug) ? [...(config.globals ?? []), settingsGlobal(resolved, labels)] : config.globals,
       admin: resolved.adminView

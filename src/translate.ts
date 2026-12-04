@@ -68,22 +68,25 @@ async function clearReviews(payload: Payload, o: ResolvedPolyglot, collection: s
 /** Which memory layer a document uses: a scope id, or null for the shared base. `ok: false` when the host's callback threw. */
 export type Layer = { scope: string | null; ok: boolean }
 
-/** An empty or non-string scope means the base. Never stored as an empty string. */
+/** An empty string means the base. Never stored as an empty string. */
 export const normalizeScope = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
 
 /**
- * The memory layer of one document. With no `memoryScope` it is always the base. If the callback throws, the layer is
- * the base for reading only (`ok: false`): nothing may be written for this document, so one site's text never reaches
- * the shared layer by accident.
+ * The memory layer of one document. With no `memoryScope` it is always the base. The callback may answer a string, or
+ * `null` or `undefined` for the base. A throw, or any other answer (a number, an object, an array, a boolean), means the
+ * layer is unknown: the base is read but nothing may be written for this document (`ok: false`), so one site's text never
+ * reaches the shared layer by accident.
  */
 export async function layerOf(payload: Payload, o: ResolvedPolyglot, collection: string, doc: Record<string, unknown>): Promise<Layer> {
   if (!o.memoryScope) return { scope: null, ok: true }
   try {
-    return { scope: normalizeScope(await o.memoryScope({ collection, doc })), ok: true }
+    const answer: unknown = await o.memoryScope({ collection, doc })
+    if (answer === null || answer === undefined || typeof answer === 'string') return { scope: normalizeScope(answer), ok: true }
+    payload.logger.warn({ collection, answered: typeof answer }, 'Polyglot: memoryScope answered something other than a string or null; nothing is written to memory for this document')
   } catch (err) {
     payload.logger.warn({ err, collection }, 'Polyglot: memoryScope failed; nothing is written to memory for this document')
-    return { scope: null, ok: false }
   }
+  return { scope: null, ok: false }
 }
 
 /**
@@ -121,25 +124,68 @@ async function remember(payload: Payload, o: ResolvedPolyglot, locale: string, s
         data: { key: memoryKey(locale, source), locale, source, text, ...(scope ? { scope } : {}) } as never,
         overrideAccess: true,
       })
-      .catch(() => undefined) // already remembered in this layer (unique key and scope)
+      .catch((err) => payload.logger.warn({ err, locale, scope }, 'Polyglot: could not save a translation to memory (already there, or an old unique index on key); the request goes on')) // never fails the request
 }
 
 type MongoIndex = { name: string; key: Record<string, number>; unique?: boolean }
 type MongoModel = { collection: { indexes(): Promise<MongoIndex[]>; dropIndex(name: string): Promise<unknown> } }
 
+const mongoModel = (payload: Payload): MongoModel | undefined => (payload.db as unknown as { collections?: Record<string, MongoModel> }).collections?.[polyglotOf(payload).memorySlug]
+
+/** MongoDB's answer for a missing index (code 27, IndexNotFound) or a missing collection (code 26). */
+const gone = (err: unknown) => {
+  const e = err as { code?: number; codeName?: string; message?: string } | null
+  return e?.code === 27 || e?.code === 26 || e?.codeName === 'IndexNotFound' || e?.codeName === 'NamespaceNotFound' || /index not found/i.test(e?.message ?? '')
+}
+
+const legacyIndexOf = async (model: MongoModel) => {
+  try {
+    return (await model.collection.indexes()).find((i) => i.unique && Object.keys(i.key).length === 1 && i.key.key !== undefined)
+  } catch (err) {
+    if (gone(err)) return undefined
+    throw err
+  }
+}
+
+/** Is the old one-field unique index on `key` still on the memory collection? False off MongoDB. */
+export async function hasLegacyMemoryIndex(payload: Payload): Promise<boolean> {
+  const model = mongoModel(payload)
+  return model ? Boolean(await legacyIndexOf(model)) : false
+}
+
 /**
  * Drop the old one-field unique index on `key` from a memory collection made before layers existed. Payload creates
  * indexes but never drops them, and the old index would refuse the same sentence in a second layer. Safe to run
- * again: returns false when there is nothing to drop. MongoDB only.
+ * again and safe to run at the same time as another instance: an index that is already gone (code 27, IndexNotFound)
+ * counts as success. Returns true if this call dropped it, false if there was nothing to drop. MongoDB only.
  */
 export async function dropLegacyMemoryIndex(payload: Payload): Promise<boolean> {
-  const o = polyglotOf(payload)
-  const model = (payload.db as unknown as { collections?: Record<string, MongoModel> }).collections?.[o.memorySlug]
+  const model = mongoModel(payload)
   if (!model) throw new Error('payload-plugin-polyglot: dropLegacyMemoryIndex needs the MongoDB adapter.')
-  const old = (await model.collection.indexes().catch(() => [] as MongoIndex[])).find((i) => i.unique && Object.keys(i.key).length === 1 && i.key.key !== undefined)
+  const old = await legacyIndexOf(model)
   if (!old) return false
-  await model.collection.dropIndex(old.name)
-  return true
+  try {
+    await model.collection.dropIndex(old.name)
+    return true
+  } catch (err) {
+    if (gone(err)) return false
+    throw err
+  }
+}
+
+/**
+ * Start-up step, only when `memoryScope` is set and the adapter is MongoDB: drop the old `key` index, then warn loudly
+ * if it is still there. Never throws, so a failed drop cannot stop the site from starting.
+ */
+export async function ensureMemoryIndexes(payload: Payload): Promise<void> {
+  const o = polyglotOf(payload)
+  if (!o.memoryScope || !mongoModel(payload)) return
+  await dropLegacyMemoryIndex(payload).catch((err) => payload.logger.warn({ err }, 'Polyglot: could not drop the old unique index on the memory collection'))
+  const left = await hasLegacyMemoryIndex(payload).catch(() => false)
+  if (left)
+    payload.logger.error(
+      `Polyglot: the old unique index key_1 is still on "${o.memorySlug}". A second scope cannot save its translations (each miss is translated, then not saved). Drop it with dropLegacyMemoryIndex(payload), or db.getCollection('<memory collection>').dropIndex('key_1').`,
+    )
 }
 
 const CHUNK = 80
@@ -210,6 +256,7 @@ export async function translateDocument(
     for (const [n, locale] of todo.entries()) {
       try {
         let known = await recall(payload, o, locale, unique, layer.scope)
+        const fresh = new Map<string, string>() // paid for in this run, kept even if the memory write fails
         const missing = unique.filter((t) => !known.has(t))
         if (missing.length && !opts.memoryOnly) {
           if (!layer.ok) {
@@ -231,9 +278,11 @@ export async function translateDocument(
               recovered = true
               await clearStop(payload, o)
             }
+            for (const it of items) if (out.get(it.key)) fresh.set(it.text, out.get(it.key)!)
             await remember(payload, o, locale, layer.scope, items.flatMap((it) => (out.get(it.key) ? [[it.text, out.get(it.key)!] as [string, string]] : [])))
           }
           known = await recall(payload, o, locale, unique, layer.scope)
+          for (const [t, x] of fresh) if (!known.has(t)) known.set(t, x)
         }
         if (unique.some((t) => !known.has(t))) {
           ;(opts.memoryOnly ? result.pending : result.failed).push(locale)

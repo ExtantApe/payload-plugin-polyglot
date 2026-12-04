@@ -37,3 +37,26 @@ export const mayManage = (o: Pick<ResolvedPolyglot, 'canManage'>, req: PayloadRe
 
 /** May read and change Translation settings: `canConfigure`, else `canManage`, else admin users only; exactly `true`. */
 export const mayConfigure = (o: Pick<ResolvedPolyglot, 'canManage' | 'canConfigure'>, req: PayloadRequest) => decide(o.canConfigure ?? o.canManage, req)
+
+const isPlain = (v: unknown): v is Record<string, unknown> => {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
+  const proto = Object.getPrototypeOf(v)
+  return proto === Object.prototype || proto === null
+}
+
+/**
+ * Is this a Where that really limits rows? A plain object with at least one condition, where every `and` / `or` is a
+ * non-empty list of such Wheres and every other key holds a non-empty operator object (`{ scope: { in: [...] } }`).
+ * `{}`, `{ and: [] }`, `{ or: [] }`, a Date, and any nest of these end up empty and are refused: an empty Where matches
+ * every row.
+ */
+export const usableWhere = (value: unknown, depth = 0): boolean => {
+  if (depth > 8 || !isPlain(value)) return false
+  const keys = Object.keys(value)
+  if (!keys.length) return false
+  return keys.every((k) => {
+    const v = value[k]
+    if (k === 'and' || k === 'or') return Array.isArray(v) && v.length > 0 && v.every((w) => usableWhere(w, depth + 1))
+    return isPlain(v) && Object.keys(v).length > 0
+  })
+}

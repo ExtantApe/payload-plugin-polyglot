@@ -2,11 +2,12 @@
 
 ## 2026-12-03: two-layer translation memory
 
-Decided 2026-12-03: two-layer memory; the site's own entry wins; new translations save to the document's own layer.
+Decided 2026-12-03 by the owner: "It should be able to be separated so there can be joint knowledge that are just the basics and then stuff run on top of that should he site specific." On the playback, "Two layers: a shared base every site uses, and a layer for each site on top. When a sentence is in both, the site's own entry wins. Site Admins manage their own site's layer. Only Super Admins manage the shared base.", he answered yes. New machine translations save to the site's own layer.
 
 - A shared base that every scope uses, and a layer for each scope on top. The host names the scope with `memoryScope`; Polyglot has no site or tenant concept.
-- Who manages which layer is the host's call, through `memoryAccess` (`true`, `false` or a `Where`).
-- A scope callback that throws never falls back to the base for writing, because that would put one site's text in the shared layer.
+- Who manages which layer is the host's call, through `memoryAccess`: functions that return `true` or a `Where` with a usable condition, the same contract as `canManage`. Any other answer is no, an empty or vacuous Where included. Setting `read` or `delete` to anything but a function stops the plugin at start-up, so a typo cannot silently open or close access.
+- A scope callback that throws, or answers anything but a string, `null` or `undefined`, never falls back to the base for writing, because that would put one site's text in the shared layer. Reading still falls back to the base.
+- With `memoryScope` set on MongoDB the plugin drops the old `key` unique index at start-up and logs an error if it is still there. Postgres and SQLite were not tested; the README states the limit with a NULL base scope instead of adding a sentinel value.
 - Without `memoryScope` nothing changes.
 
 ## 2026-11-16: only translators and admins mark a translation reviewed
