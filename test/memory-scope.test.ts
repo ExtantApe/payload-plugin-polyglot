@@ -1,6 +1,8 @@
 import { mongooseAdapter } from '@payloadcms/db-mongodb'
 import { MongoMemoryReplSet } from 'mongodb-memory-server'
-import { buildConfig, docAccessOperation, getPayload, handleEndpoints, type Payload } from 'payload'
+import { configToSchema } from '@payloadcms/graphql'
+import { graphql } from 'graphql/index.js'
+import { buildConfig, createLocalReq, docAccessOperation, getPayload, handleEndpoints, type Payload } from 'payload'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { dropLegacyMemoryIndex, hasLegacyMemoryIndex, memoryKey, polyglotPlugin, syncAll, translateDocument, type Item, type Translator } from '../src/index.js'
@@ -723,5 +725,83 @@ describe('the document access route does not reveal memory ids (2026-12-04)', ()
     expect(await rowsOf('Probe rows')).toHaveLength(3)
     readRule = () => true
     deleteRule = () => true
+  })
+})
+
+describe('the GraphQL permissions query does not reveal memory ids (2026-12-04)', () => {
+  const missing = '5f0000000000000000000001'
+  let auth: Record<string, string>
+  let inScope: string
+  let outOfScope: string
+  let readOnly: string
+  // GraphQL is served by the host framework (Next.js), not by Payload's endpoint handler, so run the real schema
+  // Payload builds from this config, with a request that carries the signed-in user the way Payload's own route does.
+  let schema: ReturnType<typeof configToSchema>["schema"]
+  const run = async (query: string, headers: Record<string, string>) => {
+    schema ??= configToSchema(payload.config).schema
+    const { user } = await payload.auth({ headers: new Headers(headers) })
+    const req = await createLocalReq({ user: user ?? undefined }, payload)
+    const out = await graphql({ schema, source: query, contextValue: { req } })
+    return { data: out.data as Record<string, never> | null | undefined, errors: (out.errors ?? []).map((e) => e.message) }
+  }
+  const gql = async (id: string, headers: Record<string, string> = {}) => {
+    const out = await run(`{ docAccessPolyglotMemory(id: "${id}") { read { permission } delete { permission } } }`, headers)
+    return { data: (out.data?.docAccessPolyglotMemory ?? null) as { read: { permission: boolean }; delete: { permission: boolean } } | null, errors: out.errors }
+  }
+
+  beforeAll(async () => {
+    await payload.create({ collection: 'users' as never, data: { email: 'gqlprober@example.test', password: 'made-up-pass-4' } as never, overrideAccess: true })
+    const login = await handleEndpoints({
+      config: payload.config as never,
+      payloadInstanceCacheKey: 'polyglot-scope',
+      request: new Request('http://localhost/api/users/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'gqlprober@example.test', password: 'made-up-pass-4' }) }),
+    })
+    auth = { Authorization: `JWT ${((await login.json()) as { token: string }).token}` }
+    await payload.delete({ collection: 'polyglot-memory' as never, where: { source: { equals: 'Gql rows' } }, overrideAccess: true })
+    inScope = String((await seed('Gql rows', 'a', 'A')).id)
+    outOfScope = String((await seed('Gql rows', 'b', 'B')).id)
+    readOnly = String((await seed('Gql rows', 'c', 'C')).id)
+    readRule = () => ({ scope: { in: ['A', 'C'] } })
+    deleteRule = () => ({ scope: { in: ['A'] } })
+  })
+  afterAll(() => {
+    readRule = () => true
+    deleteRule = () => true
+  })
+
+  it('signed out, an existing id and a missing id get the same refusal and no data', async () => {
+    const [a, b, c] = [await gql(inScope), await gql(outOfScope), await gql(missing)]
+    expect(a.data).toBeNull()
+    expect(a.errors).toHaveLength(1)
+    expect(b).toEqual(a)
+    expect(c).toEqual(a)
+  })
+
+  it('signed in with a narrower scope, an out-of-scope id and a missing id answer the same', async () => {
+    const [a, b] = [await gql(outOfScope, auth), await gql(missing, auth)]
+    expect(a.data).toBeNull()
+    expect(a.errors).toHaveLength(1)
+    expect(b).toEqual(a)
+  })
+
+  it('a row the caller can read and delete answers with both permissions', async () => {
+    const r = await gql(inScope, auth)
+    expect(r.errors).toEqual([])
+    expect(r.data?.read.permission).toBe(true)
+    expect(r.data?.delete.permission).toBe(true)
+  })
+
+  it('a row the caller can read but not delete answers with delete false', async () => {
+    const r = await gql(readOnly, auth)
+    expect(r.errors).toEqual([])
+    expect(r.data?.read.permission).toBe(true)
+    expect(r.data?.delete?.permission ?? false).toBe(false)
+  })
+
+  it('the rest of the collection in GraphQL still works for a reader', async () => {
+    const json = await run(`{ PolyglotMemory(id: "${inScope}") { text } PolyglotMemories(where: { source: { equals: \"Gql rows\" } }) { totalDocs } }`, auth) as unknown as { data: { PolyglotMemory: { text: string }; PolyglotMemories: { totalDocs: number } }; errors: string[] }
+    expect(json.errors).toEqual([])
+    expect(json.data.PolyglotMemory.text).toBe('a')
+    expect(json.data.PolyglotMemories.totalDocs).toBe(2)
   })
 })

@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-04: the GraphQL permissions query for memory rows
+
+Suite: 307 tests before, 312 after. Five new tests run Payload's real GraphQL schema (`configToSchema`, with the signed-in user on the request). Before the fix the signed-out and out-of-scope tests failed: those callers got `{ read: null, delete: null }` for an existing id while a missing id got Not Found.
+
+- **Covered.** `docAccessPolyglotMemory(id)`: signed out gets the same single error and no data for an existing, an out-of-scope and a missing id. A caller with a narrower scope gets the same answer for an out-of-scope and a missing id. A readable, deletable row answers with both permissions, and a readable row the delete rule hides answers with delete false. Plain `PolyglotMemory(id)` and `PolyglotMemories(where)` reads still work.
+- **Skipped.** The Next.js GraphQL route (the tests run the schema directly), a host-defined memory collection, Postgres and SQLite.
+
 ## 2026-12-04: the document access route and read-only memory rows
 
 Suite: 301 tests before, 307 after (`npx vitest run`; real Payload with in-memory MongoDB, fake translator). Three of the six new tests failed before the fix and pass after: signed out, a refused read rule, and a row that can be read but not deleted.
