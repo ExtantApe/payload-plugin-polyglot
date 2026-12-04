@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Security release: yes, hardening. Host action: none. A signed-out `POST /api/<memorySlug>/access/:id` or GraphQL `docAccess` query for the memory collection now gets a 403 for every id, where it got an answer for an id that exists and a 404 for one that doesn't.**
+- **The permissions route for one memory row no longer shows whether an id exists.** Payload loads the row with access off before it runs access, so the memory collection now has its own `POST /access/:id`, listed ahead of Payload's. Signed out gets one 403 for every id. A signed-in caller gets the same 404 as a read for an id outside their read scope and for one that doesn't exist. A row the caller can read answers as before.
+- **The GraphQL permissions query for one memory row does the same.** `docAccessPolyglotMemory(id)` loads the row with access off too, so signed out, or an id outside the caller's read scope, got `{ read: null, delete: null }` while a missing id got Not Found. Polyglot now wraps that query with the same guard, through the documented `graphQL.queries` hook: signed out gets one Forbidden error for every id, and a signed-in caller gets Not Found for an id outside their read scope and for one that doesn't exist. A row the caller can read answers as before. Every other GraphQL query and mutation for the collection is untouched, and a `graphQL.queries` of your own still runs. Like the REST route, it isn't added when you define the memory collection yourself.
+- **A row the caller can read but not delete answers normally in the permissions check.** The 404 from 0.5.3 was thrown for any call to the delete rule with an id, including Payload's permissions check, which could break the admin edit view for such a row. It is now thrown only for a real delete, so the check answers `delete: false`. `DELETE /:id` still answers 404 for ids out of scope, missing, or readable but not deletable.
+
+Tested: new tests in `test/memory-scope.test.ts` (signed out, signed in with a narrower scope, refused read rule, readable and deletable row, readable and read-only row over REST and through Payload's `docAccessOperation`, delete by id) and a new block that runs the real GraphQL schema (signed out, out-of-scope, missing and readable ids, plus a plain read and list of the collection). `@payloadcms/graphql` is now a dev dependency for that. MongoDB only.
+
+Not tested: the Next.js admin edit view itself (reasoned from the call it makes, `docAccessOperation`, which the test runs directly), GraphQL through a running Next.js route (the tests run the schema directly), a host's own memory collection, Postgres and SQLite.
+
 ## 0.5.3 (2026-12-04)
 
 - **Security release: yes, hardening. Host action: none. A client that relied on a 403 for deleting an id outside its scope now gets a 404.**

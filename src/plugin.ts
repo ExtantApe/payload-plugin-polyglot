@@ -1,4 +1,4 @@
-import { NotFound, type Access, type Where, type CollectionAfterChangeHook, type CollectionBeforeChangeHook, type CollectionConfig, type CollectionSlug, type Field, type Plugin } from 'payload'
+import { Forbidden, NotFound, docAccessOperation, type Access, type Endpoint, type Where, type CollectionAfterChangeHook, type CollectionBeforeChangeHook, type CollectionConfig, type CollectionSlug, type Field, type Plugin, type Config, type PayloadRequest } from 'payload'
 
 import { FILLER, SKIP_KEYS } from './text.js'
 import { coverageEndpoint, syncEndpoint } from './endpoints.js'
@@ -56,7 +56,7 @@ const stateCollection = (slug: string): CollectionConfig => ({
 /** A host's memory rule: signed in, and `true` or a Where with a usable condition. Anything else, an error included, is no. */
 const memoryRule =
   (rule: MemoryAccess | undefined, slug: string, byId = false): Access =>
-  async ({ req, id }) => {
+  async ({ req, id, collectionConfig }) => {
     if (!rule) return managers({ req } as never)
     if (!req.user) return false
     let answer: unknown
@@ -69,7 +69,9 @@ const memoryRule =
     if (!usableWhere(answer)) return false
     // Payload answers a delete by id with 403 when a Where hides the row, but a read with 404. For one id, answer 404
     // here too, whether the id is out of scope or does not exist, so a caller cannot tell the two apart.
-    if (byId && id !== undefined && id !== null) {
+    // Only for a real delete: Payload's permissions check (`/access/:id`, the admin edit view) also calls this with the
+    // collection config, and there a row the caller can read but not delete must answer `delete: false`, not 404.
+    if (byId && id !== undefined && id !== null && !collectionConfig) {
       const row = await req.payload.db
         .findOne({ collection: slug as CollectionSlug, req, where: { and: [{ id: { equals: id } }, answer as Where] } })
         .catch(() => null)
@@ -78,8 +80,55 @@ const memoryRule =
     return answer as Where
   }
 
+/**
+ * POST /api/<memory>/access/:id. Payload loads the document with access off before it runs access, so its own route
+ * answers 200 for an id that exists and 404 for one that doesn't, even signed out. This route is listed first, so it
+ * wins: it makes the caller pass the same read as GET /:id first. Signed out gets one 403 for every id, and a signed-in
+ * caller gets 404 for an id outside their read scope and for one that doesn't exist. Readable rows answer as Payload does.
+ */
+const memoryAccessEndpoint = (slug: string): Endpoint => ({
+  path: '/access/:id',
+  method: 'post',
+  handler: async (req) => {
+    const id = req.routeParams?.id
+    if (typeof id !== 'string' || !id) throw new NotFound(req.t)
+    if (!req.user) throw new Forbidden(req.t)
+    await req.payload.findByID({ collection: slug as CollectionSlug, id, depth: 0, overrideAccess: false, req })
+    const collection = req.payload.collections[slug as CollectionSlug]!
+    return Response.json(await docAccessOperation({ id, collection, data: req.data, req }), { status: 200 })
+  },
+})
+
+/**
+ * GraphQL's `docAccess<Name>(id)` query for the memory collection. Payload loads the row with access off there too, so
+ * signed out and out-of-scope callers got `{ read: null, delete: null }` for an id that exists and Not Found for one that
+ * doesn't. This wraps that query's own resolver in the same guard as the REST route above. Payload merges the hook's
+ * queries over its own by name, so returning a field under the same key replaces it. A host's own `queries` still run.
+ */
+const guardMemoryDocAccess = (slug: string, host: Config['graphQL']): NonNullable<Config['graphQL']>['queries'] => (GraphQL, args) => {
+  const hosts = host?.queries?.(GraphQL, args) ?? {}
+  const wanted = `${slug}docaccess`.replace(/[^a-z0-9]/gi, '').toLowerCase()
+  const fields = args.Query.fields as Record<string, { type?: { name?: string }; resolve?: (...a: never[]) => unknown }>
+  const guarded: typeof fields = {}
+  for (const [key, field] of Object.entries(fields)) {
+    if (!key.startsWith('docAccess') || !field.resolve || (field.type?.name ?? '').replace(/[^a-z0-9]/gi, '').toLowerCase() !== wanted) continue
+    const original = field.resolve as (...a: unknown[]) => unknown
+    guarded[key] = {
+      ...field,
+      resolve: async (source: unknown, a: { id: string | number }, context: { req: PayloadRequest }, info: unknown): Promise<unknown> => {
+        const { req } = context
+        if (!req.user) throw new Forbidden(req.t)
+        await req.payload.findByID({ collection: slug as CollectionSlug, id: a.id, depth: 0, overrideAccess: false, req })
+        return original(source, a, context, info)
+      },
+    }
+  }
+  return { ...(guarded as Record<string, unknown>), ...(hosts as Record<string, unknown>) } as never
+}
+
 const memoryCollection = (slug: string, access?: PolyglotOptions['memoryAccess']): CollectionConfig => ({
   slug,
+  endpoints: [memoryAccessEndpoint(slug)],
   labels: { singular: 'Translation', plural: 'Translation memory' },
   admin: { useAsTitle: 'source', defaultColumns: ['locale', 'source', 'text', 'createdAt'], description: 'Every machine-translated sentence, reused so nothing is translated twice.' },
   access: { read: memoryRule(access?.read, slug), create: () => false, update: () => false, delete: memoryRule(access?.delete, slug, true) },
@@ -205,6 +254,10 @@ export const polyglotPlugin =
     return {
       ...config,
       custom: { ...config.custom, polyglot: resolved },
+      // Only when Polyglot adds the memory collection itself, like the REST route; a host's own collection keeps Payload's query.
+      graphQL: (config.collections ?? []).some((c) => c.slug === resolved.memorySlug)
+        ? config.graphQL
+        : { ...config.graphQL, queries: guardMemoryDocAccess(resolved.memorySlug, config.graphQL) },
       onInit: async (payload) => {
         await config.onInit?.(payload)
         await ensureMemoryIndexes(payload)

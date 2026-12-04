@@ -2,6 +2,21 @@
 
 Newest first.
 
+## 2026-12-04: the GraphQL permissions query for memory rows
+
+Suite: 307 tests before, 312 after. Five new tests run Payload's real GraphQL schema (`configToSchema`, with the signed-in user on the request). Before the fix the signed-out and out-of-scope tests failed: those callers got `{ read: null, delete: null }` for an existing id while a missing id got Not Found.
+
+- **Covered.** `docAccessPolyglotMemory(id)`: signed out gets the same single error and no data for an existing, an out-of-scope and a missing id. A caller with a narrower scope gets the same answer for an out-of-scope and a missing id. A readable, deletable row answers with both permissions, and a readable row the delete rule hides answers with delete false. Plain `PolyglotMemory(id)` and `PolyglotMemories(where)` reads still work.
+- **Skipped.** The Next.js GraphQL route (the tests run the schema directly), a host-defined memory collection, Postgres and SQLite.
+
+## 2026-12-04: the document access route and read-only memory rows
+
+Suite: 301 tests before, 307 after (`npx vitest run`; real Payload with in-memory MongoDB, fake translator). Three of the six new tests failed before the fix and pass after: signed out, a refused read rule, and a row that can be read but not deleted.
+
+- **Covered.** `POST /api/<memory>/access/:id`: signed out gets one 403 for an existing, an out-of-scope and a missing id. A caller with a narrower scope gets the same 404 and body as a read for an out-of-scope and a missing id. A caller whose read rule refuses gets one 403 for every id. A readable, deletable row answers with both permissions. A readable row the delete rule hides answers 200 with delete false, over REST and through `docAccessOperation`, the call the admin edit view makes. `DELETE /:id` still answers the read's 404 for out-of-scope, missing and read-only ids and removes nothing.
+- **Why.** Payload loads the row with access off before running access, so its own route told signed-out callers whether an id exists. The delete rule's 404 also reached Payload's permissions check, which could break the edit view for a row the caller can read.
+- **Skipped.** The Next.js edit view was not run; the test calls the operation it uses. GraphQL, Postgres and SQLite were not run. The already-passing narrower-scope 404 case stays as a guard against regressions.
+
 ## 2026-12-04: deleting one memory row answers like reading it
 
 Suite: 296 tests before, 301 after (`npx vitest run`; real Payload with in-memory MongoDB, fake translator). The two main tests failed before the fix (403 instead of 404) and pass after.
