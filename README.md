@@ -192,7 +192,7 @@ How it works:
 access arguments (`{ req }`) and return `true` or a `Where` with at least one condition, such as
 `{ scope: { in: ['a', 'b'] } }`. Any other answer is no: `false`, an empty Where (`{}`, `{ and: [] }`,
 `{ or: [] }`, or a nest of those, since an empty Where matches every row), a Date, a string, a throw,
-a field that isn't one of the memory collection's, an operator that isn't `equals`, `not_equals`, `in`, `not_in`, `like`, `not_like`, `contains`, `exists`, `greater_than`, `greater_than_equal`, `less_than` or `less_than_equal` (Payload drops an unknown one and matches every row), an empty or whitespace-only `like` or `contains`, a list with a hole, and any operand that is `undefined` or `null` (`{ scope: { equals: user.site } }` with no site would
+a field other than `scope`, `key`, `locale`, `source` or `text` (date and id fields are out: Payload drops a clause whose value it can't parse and matches every row), an operator that isn't `equals`, `not_equals`, `in`, `not_in`, `like`, `not_like`, `contains` or `exists` (Payload drops an unknown one and matches every row), an operand that isn't a string (a list of strings for `in` and `not_in`, a boolean for `exists`), an empty, whitespace-only or over-200-character `like`, `not_like` or `contains`, a list with a hole, and any operand that is `undefined` or `null` (`{ scope: { equals: user.site } }` with no site would
 otherwise run as a match on the shared base) or an empty list.
 A refused read or delete gets a 403. Signed-out requests are always refused. Leave one out and
 `canManage` decides it as before. Create and update stay off.

@@ -2,6 +2,14 @@
 
 Newest first.
 
+## 2026-12-04: memory layers, review round 4
+
+Suite: 259 tests before, 274 after, in 12 files (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).
+
+- **Covered.** The allow-list is now the text fields `scope`, `key`, `locale`, `source` and `text`, with the operators `equals`, `not_equals`, `in`, `not_in`, `like`, `not_like`, `contains` and `exists`. Refused with 403 on read and delete through the local API and over REST for a signed-in user, rows unchanged: an unparseable date bound (`less_than: 'garbage'`, `greater_than: ''`), a date field with `equals`, `like`, `in` or a boolean, `updatedAt greater_than_equal`, a valid date (date fields are out altogether), `id` with `in: ['nope']`, `'a,b'` or `0`, a comparison operator on a text field, number and boolean operands (alone and in a list), a 100,000-character `like` and a 201-character `contains`. Accepted: each of the eight operators, a 200-character `like`, `exists: false`, every allowed field name, and nested and/or.
+- **Found by the audit.** The round 3 allow-list still let date and id fields through, and Payload drops a clause whose value it can't parse. Those fields and the comparison operators are removed; a comparison on a text field means nothing useful for a layer rule. The 500 answers for bad ids and dates became 403 at the same time.
+- **Skipped.** Postgres and SQLite, GraphQL, and two server processes dropping the index together (as before).
+
 ## 2026-12-04: memory layers, review round 3
 
 Suite: 220 tests before, 259 after, in 12 files (`npx vitest run`; real Payload with in-memory MongoDB, fake translator).

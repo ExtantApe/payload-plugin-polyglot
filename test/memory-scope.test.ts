@@ -410,6 +410,23 @@ describe('memoryAccess only accepts a Where with a usable condition (2026-12-03)
     ['an empty contains', { scope: { contains: '' } }],
     ['an empty not_like', { scope: { not_like: '' } }],
     ['exists that is not a boolean', { scope: { exists: 'true' } }],
+    ['a date field that is not a date', { createdAt: { less_than: 'garbage' } }],
+    ['a date field with an empty bound', { createdAt: { greater_than: '' } }],
+    ['a date field equals garbage', { createdAt: { equals: 'garbage' } }],
+    ['a date field like', { createdAt: { like: 'x' } }],
+    ['updatedAt greater_than_equal', { updatedAt: { greater_than_equal: 'x' } }],
+    ['a date field in a list', { createdAt: { in: ['garbage'] } }],
+    ['a date field equals true', { createdAt: { equals: true } }],
+    ['a valid date, since date fields are out', { createdAt: { greater_than: '2026-01-01' } }],
+    ['id in a list', { id: { in: ['nope'] } }],
+    ['id equals a comma list', { id: { equals: 'a,b' } }],
+    ['id equals 0', { id: { equals: 0 } }],
+    ['a comparison operator on a text field', { scope: { greater_than: 'A' } }],
+    ['a number operand', { scope: { equals: 5 } }],
+    ['a boolean operand', { scope: { equals: true } }],
+    ['a number in a list', { scope: { in: ['A', 5] } }],
+    ['a 100000-character like', { source: { like: 'x'.repeat(100_000) } }],
+    ['a 201-character contains', { source: { contains: 'x'.repeat(201) } }],
     ['an object operand', { scope: { equals: { a: 1 } } }],
     ['a Date operand', { scope: { equals: new Date() } }],
     ['null', null],
@@ -504,12 +521,10 @@ describe('usableWhere: the operators it accepts (2026-12-04)', () => {
     ['not_like', { source: { not_like: 'hello' } }],
     ['contains', { source: { contains: 'hello' } }],
     ['exists', { scope: { exists: true } }],
-    ['greater_than', { createdAt: { greater_than: '2026-01-01' } }],
-    ['greater_than_equal', { createdAt: { greater_than_equal: '2026-01-01' } }],
-    ['less_than', { createdAt: { less_than: '2027-01-01' } }],
-    ['less_than_equal', { createdAt: { less_than_equal: '2027-01-01' } }],
-    ['every field name', { and: ['id', 'key', 'locale', 'source', 'text', 'scope', 'createdAt', 'updatedAt'].map((f) => ({ [f]: { equals: 'x' } })) }],
-    ['two operators on one field', { createdAt: { greater_than: '2026-01-01', less_than: '2027-01-01' } }],
+    ['a 200-character like', { source: { like: 'x'.repeat(200) } }],
+    ['exists false', { scope: { exists: false } }],
+    ['every field name', { and: ['key', 'locale', 'source', 'text', 'scope'].map((f) => ({ [f]: { equals: 'x' } })) }],
+    ['two operators on one field', { source: { like: 'a', not_like: 'b' } }],
     ['and and or nested', { and: [{ or: [{ scope: { equals: 'A' } }, { scope: { in: ['B'] } }] }, { locale: { equals: 'es' } }] }],
   ]
   for (const [label, where] of ok)
@@ -521,5 +536,6 @@ describe('usableWhere: the operators it accepts (2026-12-04)', () => {
     const { usableWhere } = await import('../src/access.js')
     expect(usableWhere({ scope: { in: new Array(1) } })).toBe(false)
     expect(usableWhere({ scope: { like: '' } })).toBe(false)
+    for (const f of ['id', 'createdAt', 'updatedAt']) expect(usableWhere({ [f]: { equals: 'x' } })).toBe(false)
   })
 })
