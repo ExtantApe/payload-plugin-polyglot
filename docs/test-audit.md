@@ -2,6 +2,13 @@
 
 Newest first.
 
+## 2026-12-04: when the GraphQL guard is lost
+
+Suite: 312 tests before, 315 after. The three new tests in `test/graphql-guard.test.ts` call the wrapped `graphQL.queries` on a stub query list, with no database.
+
+- **Covered.** The guarded query replaces the generated `docAccessPolyglotMemory` and refuses a signed-out caller. A host query of the same name wins, so the guard is gone, as the README says. A host query of another name is kept and the guard stays.
+- **Skipped.** A later plugin that overwrites `graphQL.queries` without calling the earlier function: that is the other plugin's code, and the README says how to avoid it.
+
 ## 2026-12-04: the GraphQL permissions query for memory rows
 
 Suite: 307 tests before, 312 after. Five new tests run Payload's real GraphQL schema (`configToSchema`, with the signed-in user on the request). Before the fix the signed-out and out-of-scope tests failed: those callers got `{ read: null, delete: null }` for an existing id while a missing id got Not Found.
