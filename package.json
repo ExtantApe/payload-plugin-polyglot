@@ -75,7 +75,7 @@
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "1.3.0",
-    "@payloadcms/db-mongodb": "3.92.1",
+    "@payloadcms/db-mongodb": "3.96.0",
     "@payloadcms/graphql": "3.92.1",
     "@payloadcms/next": "3.92.1",
     "@payloadcms/ui": "3.92.1",
