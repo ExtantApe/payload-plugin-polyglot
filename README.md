@@ -44,11 +44,11 @@ have, a little at a time.
 
 **Works with:**
 
-- **Color Theory** (`@extantape/payload-plugin-color-theory`): the language picker's `--pg-*` variables and the translation notice fall back to the `--palette-*` tokens Color Theory writes, so they follow the site's theme in light and dark. They only share token names, and neither imports the other.
+- **Color Theory** (`@extantape/payload-plugin-color-theory`): the language picker's `--pg-*` variables and the translation notice (including its warning and success colors) fall back to the `--palette-*` tokens Color Theory writes, so they follow the site's theme in light and dark. They only share token names, and neither imports the other.
 
 It translates the fields you list in any collection, including collections other plugins add, as long as it comes last in `plugins`.
 
-**Color Theory.** Yes, through the `--palette-*` fallbacks above. The amber machine-translated tag and the notice's state colors are fixed and have no hook yet. The admin dashboard uses Payload's `--theme-*` colors, so it follows Color Theory's admin colors when its `applyToAdmin` option is on.
+**Color Theory.** Yes, through the `--palette-*` fallbacks above. The notice's machine and reviewed colors use Color Theory's warning and success tokens, with the old amber and green as the fallback. If you set Color Theory to "use my exact colors", its contrast fixes are off and those pairs can fall below 4.5:1, so check its contrast report. The amber machine-translated tag on the language picker is fixed and has no hook yet. The admin dashboard uses Payload's `--theme-*` colors, so it follows Color Theory's admin colors when its `applyToAdmin` option is on.
 
 **Family.** Polyglot is in the Locale family, with Places, which is named but not built yet. Locale is marked to be split, so its members and name will change, and all the families are a working draft.
 
