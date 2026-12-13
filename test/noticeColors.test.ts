@@ -11,8 +11,7 @@ describe('notice colors', () => {
     for (const piece of [
       '[data-kind=machine]{--pgn-line:var(--palette-warning-text,#b45309);--pgn-bg:var(--palette-warning-soft,#fffbeb);--pgn-text:var(--palette-warning-text,#78350f)}',
       '[data-kind=reviewed]{--pgn-line:var(--palette-success-text,#047857);--pgn-bg:var(--palette-success-soft,#ecfdf5);--pgn-text:var(--palette-success-text,#064e3b)}',
-      '[data-kind=machine]{--pgn-line:var(--palette-warning-text,#d97706);--pgn-bg:var(--palette-warning-soft,#451a03);--pgn-text:var(--palette-warning-text,#fef3c7)}',
-      '[data-kind=reviewed]{--pgn-line:var(--palette-success-text,#34d399);--pgn-bg:var(--palette-success-soft,#022c22);--pgn-text:var(--palette-success-text,#d1fae5)}',
+      '@media (prefers-color-scheme:dark){.pgn[data-kind=machine]{--pgn-line:var(--palette-warning-text,#d97706);--pgn-bg:var(--palette-warning-soft,#451a03);--pgn-text:var(--palette-warning-text,#fef3c7)}.pgn[data-kind=reviewed]{--pgn-line:var(--palette-success-text,#34d399);--pgn-bg:var(--palette-success-soft,#022c22);--pgn-text:var(--palette-success-text,#d1fae5)}}',
     ])
       expect(html).toContain(piece)
   })

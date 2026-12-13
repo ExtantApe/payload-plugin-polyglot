@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- **The machine and reviewed notices follow Color Theory.** They were fixed amber and green. They now use `--palette-warning-soft` and `--palette-warning-text` (machine) and `--palette-success-soft` and `--palette-success-text` (reviewed), which Color Theory checks as pairs. The old amber and green stay as the fallback, also in the dark-mode rule. Tested: two new tests read the styles. Not tested: the notices on a real site.
-- **Security release: no. Host action: none. Documentation and one new test file with three tests only; no code changed.**
+- **Security release: no. Host action: none. The machine and reviewed notice colors changed, plus documentation and tests: five new tests in two files.**
+- **The machine and reviewed notices follow Color Theory.** They were fixed amber and green. They now use `--palette-warning-soft` and `--palette-warning-text` (machine) and `--palette-success-soft` and `--palette-success-text` (reviewed), which Color Theory checks as pairs. The old amber and green stay as the fallback, also in the dark-mode rule. With Color Theory's "use my exact colors" mode its own contrast fixes are off, and these text pairs can fall below 4.5:1 (it reports them to the host). Tested: two new tests read the styles. Not tested: the notices on a real site.
 - **The README now says when the GraphQL guard on the memory permissions query is lost.** A `graphQL.queries` entry of your own with the same name as the guarded query (`docAccessPolyglotMemory` for the default memory collection) replaces the guard, because your entries win on a clash. A plugin listed after Polyglot that sets `graphQL.queries` without calling the function it was given drops it too. To keep it, don't return that name, and in any later plugin or config call the existing `graphQL.queries` and spread its result. The README has a short example.
 
 Tested: new `test/graphql-guard.test.ts` pins that the guarded query replaces the generated one, that a host query of the same name wins, and that a host query with another name leaves the guard in place. It calls the wrapped `graphQL.queries` on a stub query list, with no database.
