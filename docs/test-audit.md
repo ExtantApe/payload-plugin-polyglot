@@ -182,3 +182,11 @@ Suite before: 11 tests in 2 files. After: 28 tests in 4 files. Every test uses f
 
 - Fix the group-path bug above, then add the test (`visitPaths({ meta: { title: 'Hello there' } }, ['meta.title'], …)` should find the text).
 - An end-to-end test of translate on publish under Next.js, so the after-response path is proven.
+
+## 2026-12-13: notice colors
+
+The machine and reviewed notices moved from fixed colors to Color Theory's warning and success tokens.
+
+**Gap added:** `test/noticeColors.test.ts` checks each mapping and fallback in light and dark rules, and that no bare color is left in the kind rules.
+
+**Skipped:** how the notices look on a real site.
