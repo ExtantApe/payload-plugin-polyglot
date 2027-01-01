@@ -31,7 +31,7 @@ export const DEFAULT_TEXT: PickerText = {
   search: 'Search languages',
   close: 'Close',
   needsReview: 'Needs review',
-  moreHeading: 'Not available yet. Vote to ask for one.',
+  moreHeading: 'Vote to add',
   moreHint: 'Type a language name to find more.',
   signIn: 'Sign in to vote',
   yourVote: 'your vote',
