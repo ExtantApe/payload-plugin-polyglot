@@ -11,6 +11,9 @@ have, a little at a time.
   (Payload localization). Slugs, paths, relationships and images stay shared.
 - **Translates on publish** (in Next.js, after the response, so saving stays fast) and in a
   **sweep** (`syncAll()`, from a cron or script) that catches anything missed or changed.
+- **Never publishes a draft.** A page with unpublished changes (a newer draft) is held:
+  nothing is written to it until someone publishes, and then it is translated. The sweep
+  counts these as `held`.
 - **Pays only for what changed.** A fingerprint of each document's text skips unchanged
   documents; a translation memory of every sentence skips known text, so an edit only sends
   the edited sentences.
