@@ -1,10 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.5.5 (2027-01-01)
+
+- **Security release: yes. Host action: none required. On a site with drafts, a page that had an unpublished draft while a translation ran may have had that draft go live early, so such pages are worth a look. `SyncReport` gains a `held` count and `DocumentResult` a `held` list.**
+- **Translating now holds pages that have a pending draft.** With drafts on, Payload builds every update from the newest version. When a published page also had a newer unpublished draft, the translation write (and the write that takes a stale reviewed mark off) saved that draft as published. Polyglot now checks for unpublished changes before it writes, and again right before each language is saved. A page with a newer draft is held: nothing is written to it, reviewed marks included, and the draft stays as it was. Publishing the page translates it (or the next sweep does). If the check itself fails, the page is held too. The batch sweep doesn't send a held page's text. A draft saved in the split second between the last check and the write can still go out with it. With per-locale publishing (`localizeStatus`), a page is held until every language is published. If drafts were turned on after a page already had saved versions, it may be held until it is published once.
+
+Tested: the full suite passes in CI. The new `test/draft-publish.test.ts` runs against real Payload with in-memory MongoDB and drafts on, and its four cases fail on the previous code: a sweep holds a published page with a newer draft and leaves the live page, its unlocalized field and the draft untouched, then translates it after publishing; a stale reviewed mark stays put while a draft is pending; a draft saved while the translator works is held; a page with no draft still translates. Not tested: collections using Payload's per-locale publishing (`localizeStatus`); Postgres and SQLite; the batch sweep with a held page.
 
 - The language switcher's second heading reads "Vote to add".
 
-- **Security release: no. Host action: none. The machine and reviewed notice colors changed, plus documentation and tests: five new tests in two files.**
+- **Also in this release: the machine and reviewed notice colors changed, plus documentation and tests: five new tests in two files.**
 - **The machine and reviewed notices follow Color Theory.** They were fixed amber and green. They now use `--palette-warning-soft` and `--palette-warning-text` (machine) and `--palette-success-soft` and `--palette-success-text` (reviewed), which Color Theory checks as pairs. The old amber and green stay as the fallback, also in the dark-mode rule. With Color Theory's "use my exact colors" mode its own contrast fixes are off, and these text pairs can fall below 4.5:1 (it reports them to the host). Tested: two new tests read the styles. Not tested: the notices on a real site.
 - **The README now says when the GraphQL guard on the memory permissions query is lost.** A `graphQL.queries` entry of your own with the same name as the guarded query (`docAccessPolyglotMemory` for the default memory collection) replaces the guard, because your entries win on a clash. A plugin listed after Polyglot that sets `graphQL.queries` without calling the function it was given drops it too. To keep it, don't return that name, and in any later plugin or config call the existing `graphQL.queries` and spread its result. The README has a short example.
 

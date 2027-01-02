@@ -135,4 +135,8 @@ export type MemoryAccess = (args: { req: PayloadRequest }) => boolean | Where | 
 export type ResolvedPolyglot = Required<Omit<PolyglotOptions, 'enabled' | 'include' | 'writeContext' | 'describe' | 'translatorFor' | 'maxCharactersPerRun' | 'canManage' | 'canConfigure' | 'canReview' | 'onStop' | 'memoryScope' | 'memoryAccess'>> &
   Pick<PolyglotOptions, 'enabled' | 'include' | 'writeContext' | 'describe' | 'translatorFor' | 'maxCharactersPerRun' | 'canManage' | 'canConfigure' | 'canReview' | 'onStop' | 'memoryScope' | 'memoryAccess'> & { defaultLocale: string; locales: string[] }
 
-export type DocumentResult = { translated: string[]; upToDate: string[]; reviewedStale: string[]; failed: string[]; pending: string[] }
+/**
+ * `held`: languages not written because the document has unpublished changes (a newer draft). Writing then would publish
+ * that draft, so the document waits, untouched, until someone publishes it; the publish (or the next sweep) translates it.
+ */
+export type DocumentResult = { translated: string[]; upToDate: string[]; reviewedStale: string[]; failed: string[]; pending: string[]; held: string[] }

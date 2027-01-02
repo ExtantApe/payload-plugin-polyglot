@@ -52,6 +52,38 @@ async function saveState(payload: Payload, o: ResolvedPolyglot, collection: stri
   else await payload.create({ collection: o.stateSlug as CollectionSlug, data: data as never, overrideAccess: true })
 }
 
+/**
+ * Does this document have unpublished changes? With drafts on, Payload builds every update from the newest version,
+ * so any write of ours while a newer draft exists would carry that draft's content with it, and a `published` write
+ * would put it live. True when the newest version is not a published one, and when the check itself fails (fail
+ * closed). False for collections without drafts and for documents with no versions yet (Payload then updates the
+ * saved document itself).
+ */
+export async function hasPendingDraft(payload: Payload, collection: string, id: string): Promise<boolean> {
+  const drafts = payload.collections[collection as CollectionSlug]?.config.versions?.drafts
+  if (!drafts) return false
+  try {
+    const { docs } = await payload.findVersions({
+      collection: collection as CollectionSlug,
+      where: { and: [{ parent: { equals: id } }, { latest: { equals: true } }] },
+      sort: '-updatedAt',
+      limit: 1,
+      depth: 0,
+      // With per-locale publishing the status is one value per language, and a draft in any of them counts.
+      locale: 'all',
+      overrideAccess: true,
+    })
+    const latest = docs[0] as { version?: { _status?: unknown } } | undefined
+    if (!latest) return false
+    const status = latest.version?._status
+    const all = status && typeof status === 'object' ? Object.values(status) : [status]
+    return !all.length || all.some((s) => s !== 'published')
+  } catch (err) {
+    payload.logger.warn({ err, collection }, 'Polyglot: could not check for unpublished changes; the document is held')
+    return true
+  }
+}
+
 /** Takes the "Reviewed by a human" mark off these languages. The plugin's own write: no hooks of ours run on it. */
 async function clearReviews(payload: Payload, o: ResolvedPolyglot, collection: string, id: string, doc: Record<string, unknown>, locales: string[]) {
   const left = (((doc[o.statusField] as { reviewed?: string[] | null } | undefined)?.reviewed ?? []) as string[]).filter((l) => !locales.includes(l))
@@ -230,7 +262,7 @@ export async function translateDocument(
 ): Promise<DocumentResult> {
   const o = polyglotOf(payload)
   const settings = opts.settings ?? (await loadSettings(payload, o))
-  const result: DocumentResult = { translated: [], upToDate: [], reviewedStale: [], failed: [], pending: [] }
+  const result: DocumentResult = { translated: [], upToDate: [], reviewedStale: [], failed: [], pending: [], held: [] }
   const src = await loadSource(payload, o, collection, id)
   if (!src) return result
   const todo: string[] = []
@@ -248,6 +280,9 @@ export async function translateDocument(
       todo.push(locale)
     }
   }
+  // A document with unpublished changes is held: nothing is written, reviews included, so the draft stays a draft and
+  // is not lost. Publishing it runs the translation (or the next sweep does).
+  if (todo.length && (await hasPendingDraft(payload, collection, id))) return { ...result, reviewedStale: [], held: todo }
   if (opts.dryRun) return { ...result, pending: todo }
   if (cleared.length) await clearReviews(payload, o, collection, id, src.doc, cleared)
   const unique = [...new Set(src.texts)]
@@ -291,6 +326,11 @@ export async function translateDocument(
           ;(opts.memoryOnly ? result.pending : result.failed).push(locale)
           continue
         }
+        // Checked again right before each write: translating takes time, and an editor may save a draft meanwhile.
+        if (await hasPendingDraft(payload, collection, id)) {
+          result.held.push(...todo.slice(n))
+          break
+        }
         const data = structuredClone(src.source)
         visitPaths(data, o.collections[collection]!, rulesOf(o), (t, set) => set(known.get(t) ?? t))
         await payload.update({
@@ -326,6 +366,8 @@ export type SyncReport = {
   pending: number
   reviewedStale: number
   failed: number
+  /** Languages not written because the document has unpublished changes; they are translated when it is published. */
+  held: number
   characters: number
   /** `off`: the site's `enabled` didn't answer exactly `true`, so nothing was read or sent. */
   stopped: 'done' | 'budget' | 'quota' | 'paused' | 'off'
@@ -347,7 +389,7 @@ export async function syncAll(
   opts: { dryRun?: boolean; useBatch?: boolean; limit?: number; collections?: string[]; locales?: string[]; force?: boolean; req?: PayloadRequest } = {},
 ): Promise<SyncReport> {
   const o = polyglotOf(payload)
-  const report: SyncReport = { documents: 0, upToDate: 0, translated: 0, pending: 0, reviewedStale: 0, failed: 0, characters: 0, stopped: 'done' }
+  const report: SyncReport = { documents: 0, upToDate: 0, translated: 0, pending: 0, reviewedStale: 0, failed: 0, held: 0, characters: 0, stopped: 'done' }
   // The site's `enabled` decides first, dry runs included. With no request (a cron or script), it gets a local
   // request with no user, from `createLocalReq`. Only an exact `true` goes on; a throw is off.
   if (o.enabled && !(await translationEnabled(o, payload, opts.req ?? ((await createLocalReq({}, payload)) as PayloadRequest)))) {
@@ -372,6 +414,7 @@ export async function syncAll(
     for (const t of work) {
       const src = await loadSource(payload, o, t.collection, t.id)
       if (!src) continue
+      if (await hasPendingDraft(payload, t.collection, t.id)) continue // held; reported by translateDocument below
       const layer = await layerOf(payload, o, t.collection, src.doc)
       if (!layer.ok) continue // reported as failed or pending by translateDocument below
       for (const locale of locales) {
@@ -444,6 +487,7 @@ export async function syncAll(
     report.pending += r.pending.length
     report.reviewedStale += r.reviewedStale.length
     report.failed += r.failed.length
+    report.held += r.held.length
     if (report.stopped === 'quota') break
     if (!batching && r.pending.length && !opts.dryRun) report.stopped = 'budget'
   }
