@@ -69,11 +69,15 @@ export async function hasPendingDraft(payload: Payload, collection: string, id: 
       sort: '-updatedAt',
       limit: 1,
       depth: 0,
+      // With per-locale publishing the status is one value per language, and a draft in any of them counts.
+      locale: 'all',
       overrideAccess: true,
     })
     const latest = docs[0] as { version?: { _status?: unknown } } | undefined
     if (!latest) return false
-    return latest.version?._status !== 'published'
+    const status = latest.version?._status
+    const all = status && typeof status === 'object' ? Object.values(status) : [status]
+    return !all.length || all.some((s) => s !== 'published')
   } catch (err) {
     payload.logger.warn({ err, collection }, 'Polyglot: could not check for unpublished changes; the document is held')
     return true
